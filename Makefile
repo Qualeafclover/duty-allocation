@@ -1,4 +1,4 @@
-.PHONY: setup chrome up down test e2e reset
+.PHONY: setup chrome up down test e2e reset psql
 
 # Local Python environment, Chrome for e2e tests, and Git hooks
 setup: chrome
@@ -29,3 +29,7 @@ e2e:
 # 次の `make up` で db/init.sql から作り直される
 reset:
 	docker compose down -v
+
+# データベースに psql で接続する（別のターミナルで `make up` しておく）。\q で終了
+psql:
+	docker compose exec db psql -U duty -d duty
