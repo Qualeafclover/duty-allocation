@@ -17,7 +17,8 @@
             </div>
 
             <div class="nav-label">メニュー</div>
-            <a class="nav-item active" href="/home.html"><span class="nav-icon">⌂</span>マイページ</a>
+            <a class="nav-item active" href="#home" data-page="home"><span class="nav-icon">⌂</span>マイページ</a>
+            <a class="nav-item" href="#calendar" data-page="calendar"><span class="nav-icon">▦</span>カレンダー</a>
 
             <div class="sidebar-bottom">
                 <div class="profile-card">
@@ -38,7 +39,7 @@
                 </div>
             </header>
 
-            <section class="page active">
+            <section class="page active" id="page-home">
                 <div class="page-heading">
                     <div>
                         <p class="eyebrow">MY PAGE</p>
@@ -74,12 +75,56 @@
                     </div>
                     <ul class="member-list" id="users"></ul>
                 </div>
+
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>参加できない日程</h2><p>参加できない日付の範囲を登録できます。</p></div></div>
+                    <form id="unavailable-form" class="user-form">
+                        <label>開始日<input type="date" name="start_date" required></label>
+                        <label>終了日<input type="date" name="end_date" required></label>
+                        <label class="wide-field">メモ（任意）<input type="text" name="details" maxlength="500" placeholder="例: 出張"></label>
+                        <button class="primary-btn" type="submit">日程を登録</button>
+                    </form>
+                    <p class="form-message" id="unavailable-message" role="status"></p>
+                    <ul id="unavailable-list" class="unavailable-list"></ul>
+                </div>
+
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。</p></div></div>
+                    <form id="password-form" class="user-form password-form">
+                        <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
+                        <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+                        <button class="primary-btn" type="submit">パスワードを変更</button>
+                    </form>
+                    <p class="form-message" id="password-message" role="status" aria-live="polite" hidden></p>
+                </div>
+            </section>
+
+            <section class="page" id="page-calendar">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">CALENDAR</p>
+                        <h1>参加できない日カレンダー</h1>
+                        <p class="subheading">登録した参加不可日を月ごとに確認できます。</p>
+                    </div>
+                </div>
+                <div class="content-card user-tools calendar-card">
+                    <div class="table-toolbar"><div><h2>参加できない日カレンダー</h2><p>登録した参加不可日を月ごとに確認できます。</p></div></div>
+                    <div class="calendar-toolbar">
+                        <button type="button" class="secondary-btn" id="calendar-prev" aria-label="前の月">‹</button>
+                        <strong id="calendar-month" aria-live="polite"></strong>
+                        <button type="button" class="secondary-btn" id="calendar-next" aria-label="次の月">›</button>
+                    </div>
+                    <div class="calendar-grid" id="unavailable-calendar" role="grid" aria-label="参加できない日カレンダー"></div>
+                    <p class="calendar-legend"><i></i> 参加できない日</p>
+                </div>
             </section>
         </main>
     </div>
 
     <script>
         const formatDate = (value) => new Date(value).toLocaleString("ja-JP");
+        let unavailableEntries = [];
+        let calendarMonth = new Date(new Date().getFullYear(), new Date().getMonth(), 1);
 
         function memberRow(user, me) {
             const item = document.createElement("li");
@@ -134,8 +179,182 @@
             document.getElementById("member-count").textContent = users.length;
             document.getElementById("users").replaceChildren(...users.map((user) => memberRow(user, me)));
 
+            await loadUnavailable();
+
             document.getElementById("content").hidden = false;
         }
+
+        function showMessage(id, message, error = false) {
+            const element = document.getElementById(id);
+            element.textContent = message;
+            element.classList.toggle("error", error);
+            element.hidden = false;
+        }
+
+        function showPage(pageName) {
+            const calendar = pageName === "calendar";
+            document.getElementById("page-home").classList.toggle("active", !calendar);
+            document.getElementById("page-calendar").classList.toggle("active", calendar);
+            document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
+                link.classList.toggle("active", link.dataset.page === pageName);
+            });
+            document.querySelector(".breadcrumb strong").textContent = calendar ? "カレンダー" : "マイページ";
+            document.getElementById("sidebar").classList.remove("open");
+        }
+
+        document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
+            link.addEventListener("click", (event) => {
+                event.preventDefault();
+                showPage(link.dataset.page);
+            });
+        });
+
+        async function loadUnavailable() {
+            const response = await fetch("/api/me/unavailable");
+            if (!response.ok) return;
+            const entries = await response.json();
+            unavailableEntries = entries;
+            renderUnavailableCalendar();
+            const list = document.getElementById("unavailable-list");
+            list.replaceChildren();
+            for (const entry of entries) {
+                const item = document.createElement("li");
+                const label = document.createElement("span");
+                const start = new Date(`${entry.start_date}T00:00:00`);
+                const end = new Date(`${entry.end_date}T00:00:00`);
+                label.textContent = `${start.toLocaleDateString("ja-JP")} 〜 ${end.toLocaleDateString("ja-JP")}${entry.details ? `　${entry.details}` : ""}`;
+                const edit = document.createElement("button");
+                edit.type = "button";
+                edit.className = "secondary-btn";
+                edit.textContent = "編集";
+                edit.addEventListener("click", () => {
+                    const form = document.getElementById("unavailable-form");
+                    form.elements.start_date.value = entry.start_date;
+                    form.elements.end_date.value = entry.end_date;
+                    form.elements.details.value = entry.details || "";
+                    form.dataset.editingId = entry.id;
+                    form.querySelector("button[type=submit]").textContent = "変更を保存";
+                    document.getElementById("unavailable-message").textContent = "変更内容を入力して保存してください。";
+                    form.scrollIntoView({ behavior: "smooth", block: "center" });
+                });
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "secondary-btn";
+                remove.textContent = "削除";
+                remove.addEventListener("click", async () => {
+                    const result = await fetch(`/api/me/unavailable/${entry.id}`, { method: "DELETE" });
+                    if (result.ok) {
+                        if (document.getElementById("unavailable-form").dataset.editingId === String(entry.id)) resetUnavailableForm();
+                        showMessage("unavailable-message", "日程を削除しました。");
+                        loadUnavailable();
+                    }
+                });
+                const actions = document.createElement("span");
+                actions.className = "unavailable-actions";
+                actions.append(edit, remove);
+                item.append(label, actions);
+                list.append(item);
+            }
+            if (!entries.length) {
+                const item = document.createElement("li");
+                item.textContent = "登録された日程はありません。";
+                list.append(item);
+            }
+        }
+
+        function renderUnavailableCalendar() {
+            const year = calendarMonth.getFullYear();
+            const month = calendarMonth.getMonth();
+            document.getElementById("calendar-month").textContent = `${year}年${month + 1}月`;
+            const grid = document.getElementById("unavailable-calendar");
+            grid.replaceChildren();
+            for (const day of ["月", "火", "水", "木", "金", "土", "日"]) {
+                const heading = document.createElement("span");
+                heading.className = "calendar-weekday";
+                heading.setAttribute("role", "columnheader");
+                heading.textContent = day;
+                grid.append(heading);
+            }
+            const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            for (let blank = 0; blank < firstWeekday; blank++) {
+                const empty = document.createElement("span");
+                empty.className = "calendar-empty";
+                empty.setAttribute("aria-hidden", "true");
+                grid.append(empty);
+            }
+            for (let day = 1; day <= daysInMonth; day++) {
+                const dateText = `${year}-${String(month + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+                const entry = unavailableEntries.find((item) => item.start_date <= dateText && dateText <= item.end_date);
+                const cell = document.createElement("span");
+                cell.className = `calendar-day${entry ? " unavailable" : ""}`;
+                cell.setAttribute("role", "gridcell");
+                cell.textContent = day;
+                if (entry) cell.title = entry.details ? `参加できない日: ${entry.details}` : "参加できない日";
+                grid.append(cell);
+            }
+        }
+
+        document.getElementById("calendar-prev").addEventListener("click", () => {
+            calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
+            renderUnavailableCalendar();
+        });
+        document.getElementById("calendar-next").addEventListener("click", () => {
+            calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
+            renderUnavailableCalendar();
+        });
+
+        function resetUnavailableForm() {
+            const form = document.getElementById("unavailable-form");
+            form.reset();
+            delete form.dataset.editingId;
+            form.querySelector("button[type=submit]").textContent = "日程を登録";
+        }
+
+        document.getElementById("unavailable-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const data = Object.fromEntries(new FormData(form));
+            const editingId = form.dataset.editingId;
+            const response = await fetch(editingId ? `/api/me/unavailable/${editingId}` : "/api/me/unavailable", {
+                method: editingId ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+            });
+            if (response.ok) {
+                resetUnavailableForm();
+                showMessage("unavailable-message", editingId ? "参加できない日程を変更しました。" : "参加できない日程を登録しました。");
+                loadUnavailable();
+            } else {
+                const result = await response.json();
+                showMessage("unavailable-message", result.detail || "日程を登録できませんでした。", true);
+            }
+        });
+
+        document.getElementById("password-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const data = Object.fromEntries(new FormData(event.currentTarget));
+            const message = document.getElementById("password-message");
+            message.hidden = true;
+            try {
+                const response = await fetch("/api/me/password", {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+                });
+                if (response.ok) {
+                    event.currentTarget.reset();
+                    message.textContent = "✓ パスワードの変更が完了しました。次回のログインから新しいパスワードをお使いください。";
+                    message.classList.remove("error");
+                    message.classList.add("success");
+                    message.hidden = false;
+                    message.scrollIntoView({ behavior: "smooth", block: "center" });
+                } else {
+                    const result = await response.json();
+                    message.classList.remove("success");
+                    showMessage("password-message", result.detail || "パスワードを変更できませんでした。", true);
+                }
+            } catch {
+                message.classList.remove("success");
+                showMessage("password-message", "通信に失敗しました。時間をおいて再度お試しください。", true);
+            }
+        });
 
         document.getElementById("logout-button").addEventListener("click", async () => {
             await fetch("/api/logout", { method: "POST" });
