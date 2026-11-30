@@ -79,6 +79,7 @@ def test_regular_user_cannot_call_admin_apis(driver, db, make_user, make_task):
         "POST /api/users": api(driver, "POST", "/api/users",
                                {"login_id": new_login_id, "name": "侵入", "password": "password123"}),
         "PATCH /api/users": api(driver, "PATCH", f"/api/users/{target['id']}", {"is_active": False}),
+        "POST /api/users/points": api(driver, "POST", f"/api/users/{target['id']}/points", {"points": 5}),
         "POST /api/tasks": api(driver, "POST", "/api/tasks", {"name": new_task_name, "points": 1}),
         "PATCH /api/tasks": api(driver, "PATCH", f"/api/tasks/{task['id']}", {"is_active": False}),
     }
@@ -87,6 +88,7 @@ def test_regular_user_cannot_call_admin_apis(driver, db, make_user, make_task):
     # データベースも変わっていない
     assert db.execute("SELECT 1 FROM users WHERE login_id = %s", (new_login_id,)).fetchone() is None
     assert db.execute("SELECT is_active FROM users WHERE id = %s", (target["id"],)).fetchone()["is_active"]
+    assert db.execute("SELECT task_points FROM users WHERE id = %s", (target["id"],)).fetchone()["task_points"] == 0
     assert db.execute("SELECT 1 FROM task_type WHERE name = %s", (new_task_name,)).fetchone() is None
     assert db.execute("SELECT is_active FROM task_type WHERE id = %s", (task["id"],)).fetchone()["is_active"]
 
@@ -95,6 +97,7 @@ def test_logged_out_browser_cannot_call_apis(driver):
     driver.get(BASE_URL)
     for method, path in [("GET", "/api/me"), ("GET", "/api/users"), ("GET", "/api/tasks")]:
         assert api(driver, method, path) == 401, path
+    assert api(driver, "POST", "/api/users/1/points", {"points": 1}) == 401
 
 
 def test_regular_user_is_sent_away_from_admin_page(driver, make_user):

@@ -6,7 +6,7 @@ from fastapi import Cookie, FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from sqlalchemy import create_engine, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 
 from app import auth
 from app.seed import seed_sample_users
@@ -143,6 +143,36 @@ def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cook
         if not body.is_active:
             # ログイン中なら、その場でログアウトさせる
             auth.delete_user_sessions(conn, user_id)
+    return dict(row._mapping)
+
+
+class PointsGrant(BaseModel):
+    points: int = Field(ge=1, le=100000)
+
+
+@app.post("/api/users/{user_id}/points")
+def grant_points(user_id: int, body: PointsGrant, session: str | None = Cookie(default=None)):
+    """有効な一般ユーザーに、現在のポイントへ加算する形でポイントを付与する"""
+    require_admin(session)
+    try:
+        with engine.begin() as conn:
+            # 読んでから書き戻すと同時の付与が失われるので、データベース側で加算する
+            row = conn.execute(
+                text(
+                    "UPDATE users SET task_points = task_points + :points "
+                    "WHERE id = :id AND role = 'user' AND is_active "
+                    "RETURNING id, login_id, name, role, task_points, is_active"
+                ),
+                {"id": user_id, "points": body.points},
+            ).first()
+            if row is None:
+                exists = conn.execute(text("SELECT 1 FROM users WHERE id = :id"), {"id": user_id}).first()
+                if exists is None:
+                    raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
+                raise HTTPException(status_code=400, detail="ポイントを付与できるのは、有効な一般ユーザーだけです")
+    except DataError:
+        # 合計が INTEGER の上限を超えた
+        raise HTTPException(status_code=400, detail="ポイントの合計が上限を超えるため、付与できません")
     return dict(row._mapping)
 
 

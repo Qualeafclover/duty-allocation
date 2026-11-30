@@ -3,6 +3,7 @@ let me = null;
 let users = [];
 let tasks = [];
 let modalType = null;
+let modalUser = null;  // ポイントを付与する相手
 
 async function api(path, options = {}) {
     const response = await fetch(path, {
@@ -71,11 +72,20 @@ function renderUsers() {
         identity.querySelector(".user-avatar").textContent = user.name.slice(0, 1);
         identity.querySelector("strong").textContent = user.name;
         const login = document.createElement("td"); login.textContent = user.login_id;
+        const points = document.createElement("td"); points.className = "points"; points.textContent = `${user.task_points} pt`;
         const status = statusCell(user.is_active);
         const actions = document.createElement("td"); actions.className = "align-right";
+        // ポイントを付与できるのは、有効な一般ユーザーだけ
+        if (user.role === "user" && user.is_active) {
+            const grant = document.createElement("button");
+            grant.className = "grant-btn";
+            grant.textContent = "ポイント付与";
+            grant.addEventListener("click", () => openModal("points", user));
+            actions.append(grant);
+        }
         // 自分自身は無効にできないので、ボタンを出さない
         if (user.id !== me.id) actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
-        row.append(identity, login, status, actions); $("userTableBody").append(row);
+        row.append(identity, login, points, status, actions); $("userTableBody").append(row);
     }
     $("userCount").textContent = users.filter((user) => user.is_active).length;
 }
@@ -106,16 +116,21 @@ async function refresh() {
     renderUsers(); renderTasks();
 }
 
-function openModal(type) {
+function openModal(type, user = null) {
     modalType = type;
-    const userMode = type === "user";
-    $("modalEyebrow").textContent = userMode ? "NEW USER" : "NEW TASK";
-    $("modalTitle").textContent = userMode ? "新規ユーザー" : "任務を追加";
-    $("saveModal").textContent = userMode ? "ユーザーを登録" : "任務を登録";
+    modalUser = user;
+    const labels = {
+        user: ["NEW USER", "新規ユーザー", "ユーザーを登録"],
+        task: ["NEW TASK", "任務を追加", "任務を登録"],
+        points: ["GRANT POINTS", "ポイントを付与", "付与する"],
+    };
+    [$("modalEyebrow").textContent, $("modalTitle").textContent, $("saveModal").textContent] = labels[type];
     const fields = $("modalFields"); fields.replaceChildren();
-    const definitions = userMode
-        ? [["name", "表示名", "text", "例: 山田 太郎"], ["login_id", "ユーザーID", "text", "ログインに使うID"], ["password", "初期パスワード", "password", "8文字以上"]]
-        : [["name", "任務名", "text", "例: 共有スペースの清掃"], ["points", "ポイント", "number", "1以上"]];
+    const definitions = {
+        user: [["name", "表示名", "text", "例: 山田 太郎"], ["login_id", "ユーザーID", "text", "ログインに使うID"], ["password", "初期パスワード", "password", "8文字以上"]],
+        task: [["name", "任務名", "text", "例: 共有スペースの清掃"], ["points", "ポイント", "number", "1以上"]],
+        points: [["points", "付与するポイント", "number", "1以上"]],
+    }[type];
     for (const [id, label, inputType, placeholder] of definitions) {
         const wrap = document.createElement("div"); wrap.className = "field";
         const caption = document.createElement("label"); caption.htmlFor = `field-${id}`; caption.textContent = label;
@@ -124,6 +139,12 @@ function openModal(type) {
         if (id === "points") { input.min = "1"; input.step = "1"; input.value = "1"; }
         wrap.append(caption, input);
         if (id === "password") { const note = document.createElement("small"); note.textContent = "ログイン時に使用するパスワードです。"; wrap.append(note); }
+        if (type === "points") {
+            input.max = "100000";
+            const note = document.createElement("small");
+            note.textContent = `${user.name}（${user.login_id}）の現在のポイント: ${user.task_points} pt。入力した値が加算されます。`;
+            wrap.append(note);
+        }
         fields.append(wrap);
     }
     $("formError").textContent = "";
@@ -166,10 +187,16 @@ $("modalBackdrop").addEventListener("click", (event) => { if (event.target === $
 $("modalForm").addEventListener("submit", async (event) => {
     event.preventDefault(); $("saveModal").disabled = true; $("formError").textContent = "";
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if (modalType === "task") values.points = Number(values.points);
+    if (modalType !== "user") values.points = Number(values.points);
+    // 送信中に別のモーダルが開かれても変わらないよう、先に決めておく
+    const [path, message] = {
+        user: () => ["/api/users", "ユーザーを登録しました"],
+        task: () => ["/api/tasks", "任務を登録しました"],
+        points: () => [`/api/users/${modalUser.id}/points`, `${modalUser.name} さんに ${values.points} pt を付与しました`],
+    }[modalType]();
     try {
-        await api(modalType === "user" ? "/api/users" : "/api/tasks", { method: "POST", body: JSON.stringify(values) });
-        closeModal(); await refresh(); toast(modalType === "user" ? "ユーザーを登録しました" : "任務を登録しました");
+        await api(path, { method: "POST", body: JSON.stringify(values) });
+        closeModal(); await refresh(); toast(message);
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }
 });
