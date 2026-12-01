@@ -7,6 +7,7 @@ from app.auth import (
     _hash_token,
     authenticate,
     create_session,
+    delete_other_sessions,
     delete_session,
     delete_user_sessions,
     get_session_user,
@@ -33,7 +34,7 @@ def deactivate(conn, user_id):
 
 def expire(conn, token):
     conn.execute(
-        text("UPDATE sessions SET expires_dt = now() - interval '1 second' WHERE token_hash = :h"),
+        text("UPDATE sessions SET expires_dt = LOCALTIMESTAMP - interval '1 second' WHERE token_hash = :h"),
         {"h": _hash_token(token)},
     )
 
@@ -108,6 +109,24 @@ def test_delete_user_sessions_logs_out_everywhere(conn, user_id):
     tokens = [create_session(conn, user_id) for _ in range(2)]
     delete_user_sessions(conn, user_id)
     assert all(get_session_user(conn, token) is None for token in tokens)
+
+
+def test_delete_other_sessions_keeps_the_current_one(conn, user_id):
+    # パスワード変更のとき: 変更した端末はログインしたまま、ほかの端末はログアウト
+    current = create_session(conn, user_id)
+    others = [create_session(conn, user_id) for _ in range(2)]
+    delete_other_sessions(conn, user_id, current)
+    assert get_session_user(conn, current) is not None
+    assert all(get_session_user(conn, token) is None for token in others)
+
+
+def test_delete_other_sessions_does_not_touch_other_users(conn, user_id):
+    other_user = conn.execute(
+        text("INSERT INTO users (login_id, name) VALUES ('unit-other', 'ほかの人') RETURNING id")
+    ).scalar()
+    other_token = create_session(conn, other_user)
+    delete_other_sessions(conn, user_id, create_session(conn, user_id))
+    assert get_session_user(conn, other_token) is not None
 
 
 def test_create_session_removes_expired_sessions(conn, user_id):

@@ -1,11 +1,10 @@
 import logging
 import os
 from contextlib import asynccontextmanager
-from datetime import date, timedelta
 
 from fastapi import Cookie, FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, NaiveDatetime
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import IntegrityError
 
@@ -27,7 +26,14 @@ def check_schema(conn):
             "   OR (table_name = 'task_type' AND column_name = 'is_active')"
         )
     ).scalar()
-    if not has_sessions or not has_columns:
+    # 日時の列はタイムゾーンなし（TIMESTAMP）。TIMESTAMPTZ が残っていれば古いスキーマ
+    has_timezone_columns = conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND data_type = 'timestamp with time zone')"
+        )
+    ).scalar()
+    if not has_sessions or not has_columns or has_timezone_columns:
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"
@@ -208,13 +214,25 @@ def change_password(body: PasswordChange, session: str | None = Cookie(default=N
             text("UPDATE users SET password_hash = :password_hash WHERE id = :id"),
             {"id": user.id, "password_hash": auth.hash_password(body.new_password)},
         )
+        # 古いパスワードでログインしていたほかの端末は、ログアウトさせる
+        auth.delete_other_sessions(conn, user.id, session)
     return {"status": "ok"}
 
 
 class UnavailableCreate(BaseModel):
-    start_date: date
-    end_date: date
+    # 日時はタイムゾーンなしの日本時間（例: 2026-12-01T09:00:00）。
+    # タイムゾーン付き（+09:00 や Z）は、どちらの時刻か混乱するので受け付けない
+    start_dt: NaiveDatetime
+    end_dt: NaiveDatetime
     details: str = Field(default="", max_length=500)
+
+
+UNAVAILABLE_COLUMNS = "id, start_dt, end_dt, details"
+
+
+def check_unavailable(body):
+    if body.end_dt <= body.start_dt:
+        raise HTTPException(status_code=422, detail="終了日時は開始日時より後にしてください")
 
 
 @app.get("/api/me/unavailable")
@@ -222,8 +240,7 @@ def list_unavailable(session: str | None = Cookie(default=None)):
     user = require_user(session)
     with engine.connect() as conn:
         rows = conn.execute(
-            text("SELECT id, (start_dt AT TIME ZONE 'UTC')::date AS start_date, "
-                 "((end_dt AT TIME ZONE 'UTC')::date - 1) AS end_date, details FROM unavailable "
+            text(f"SELECT {UNAVAILABLE_COLUMNS} FROM unavailable "
                  "WHERE user_id = :user_id ORDER BY start_dt, id"),
             {"user_id": user.id},
         )
@@ -233,17 +250,14 @@ def list_unavailable(session: str | None = Cookie(default=None)):
 @app.post("/api/me/unavailable", status_code=201)
 def add_unavailable(body: UnavailableCreate, session: str | None = Cookie(default=None)):
     user = require_user(session)
-    if body.end_date < body.start_date:
-        raise HTTPException(status_code=422, detail="終了日は開始日以降にしてください")
+    check_unavailable(body)
     with engine.begin() as conn:
         row = conn.execute(
             text("INSERT INTO unavailable (user_id, start_dt, end_dt, details) "
-                 "VALUES (:user_id, CAST(:start_date AS timestamp) AT TIME ZONE 'UTC', "
-                 "CAST(:end_date AS timestamp) AT TIME ZONE 'UTC', :details) "
-                 "RETURNING id, (start_dt AT TIME ZONE 'UTC')::date AS start_date, "
-                 "((end_dt AT TIME ZONE 'UTC')::date - 1) AS end_date, details"),
-            {"user_id": user.id, "start_date": body.start_date,
-             "end_date": body.end_date + timedelta(days=1), "details": body.details.strip() or None},
+                 "VALUES (:user_id, :start_dt, :end_dt, :details) "
+                 f"RETURNING {UNAVAILABLE_COLUMNS}"),
+            {"user_id": user.id, "start_dt": body.start_dt, "end_dt": body.end_dt,
+             "details": body.details.strip() or None},
         ).first()
     return dict(row._mapping)
 
@@ -253,17 +267,14 @@ def update_unavailable(
     unavailable_id: int, body: UnavailableCreate, session: str | None = Cookie(default=None)
 ):
     user = require_user(session)
-    if body.end_date < body.start_date:
-        raise HTTPException(status_code=422, detail="終了日は開始日以降にしてください")
+    check_unavailable(body)
     with engine.begin() as conn:
         row = conn.execute(
-            text("UPDATE unavailable SET start_dt = CAST(:start_date AS timestamp) AT TIME ZONE 'UTC', "
-                 "end_dt = CAST(:end_date AS timestamp) AT TIME ZONE 'UTC', details = :details "
+            text("UPDATE unavailable SET start_dt = :start_dt, end_dt = :end_dt, details = :details "
                  "WHERE id = :id AND user_id = :user_id "
-                 "RETURNING id, (start_dt AT TIME ZONE 'UTC')::date AS start_date, "
-                 "((end_dt AT TIME ZONE 'UTC')::date - 1) AS end_date, details"),
-            {"id": unavailable_id, "user_id": user.id, "start_date": body.start_date,
-             "end_date": body.end_date + timedelta(days=1), "details": body.details.strip() or None},
+                 f"RETURNING {UNAVAILABLE_COLUMNS}"),
+            {"id": unavailable_id, "user_id": user.id, "start_dt": body.start_dt,
+             "end_dt": body.end_dt, "details": body.details.strip() or None},
         ).first()
     if row is None:
         raise HTTPException(status_code=404, detail="日程が見つかりません")

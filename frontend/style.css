@@ -1003,7 +1003,8 @@ tr.inactive .user-avatar {
     font-weight: 600;
 }
 
-.user-form input {
+.user-form input,
+.user-form textarea {
     width: 100%;
     min-height: 40px;
     padding: 9px 11px;
@@ -1012,6 +1013,37 @@ tr.inactive .user-avatar {
     color: var(--ink);
     background: var(--surface);
     font: inherit;
+    font-weight: 400;   /* ラベルの太字を引き継がない */
+}
+
+/* メモ欄。長い文章は折り返し、縦方向にだけサイズを変えられる */
+.user-form textarea {
+    resize: vertical;
+    line-height: 1.6;
+}
+
+/* 入力欄の下の補足（左に説明、右に文字数） */
+.field-hint {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+/* メモの文字数（例: 12 / 500） */
+.char-count {
+    flex-shrink: 0;
+    justify-self: end;
+    color: var(--faint);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.char-count.full {
+    color: var(--red);
+    font-weight: 600;
 }
 
 .user-form button {
@@ -1061,6 +1093,19 @@ tr.inactive .user-avatar {
     border-top: 1px solid #f0f2f6;
     color: var(--ink);
     font-size: 12px;
+}
+
+/* 日程とメモ。長いメモは折り返して、ボタンを画面の外に押し出さない */
+.unavailable-label {
+    flex: 1 1 auto;
+    min-width: 0;              /* これがないと、文字列の長さより縮まない */
+    overflow-wrap: anywhere;   /* 空白のない長い文字列も途中で折り返す */
+    white-space: pre-wrap;     /* メモ欄で入れた改行をそのまま表示する */
+}
+
+/* 終わった日程（「過去の日程も表示」をオンにしたときだけ出る）は薄く表示する */
+.unavailable-list li.past {
+    color: var(--faint);
 }
 
 .unavailable-actions {
@@ -1118,6 +1163,14 @@ tr.inactive .user-avatar {
     font-weight: 700;
 }
 
+/* 一部の時間だけ非番の日は、赤の斜線で表示する */
+.calendar-day.partial {
+    color: #8e2935;
+    background: repeating-linear-gradient(135deg, #fde8e9 0 5px, #ffffff 5px 10px);
+    box-shadow: inset 0 0 0 1px #f3c5c9;
+    font-weight: 700;
+}
+
 .calendar-legend {
     display: flex;
     align-items: center;
@@ -1133,6 +1186,11 @@ tr.inactive .user-avatar {
     border-radius: 4px;
     background: #fde8e9;
     box-shadow: inset 0 0 0 1px #f3c5c9;
+}
+
+.calendar-legend i.partial {
+    margin-left: 10px;
+    background: repeating-linear-gradient(135deg, #fde8e9 0 3px, #ffffff 3px 6px);
 }
 
 .password-form {
