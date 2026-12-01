@@ -26,3 +26,10 @@ def test_missing_column_fails_with_reset_message(conn, table, column):
     conn.execute(text(f"ALTER TABLE {table} DROP COLUMN {column}"))
     with pytest.raises(RuntimeError, match="make reset"):
         check_schema(conn)
+
+
+def test_column_with_timezone_fails_with_reset_message(conn):
+    # 日時の列はタイムゾーンなし（TIMESTAMP）。以前の TIMESTAMPTZ のままのデータベースを作り直させる
+    conn.execute(text("ALTER TABLE log ALTER COLUMN log_dt TYPE TIMESTAMPTZ"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)

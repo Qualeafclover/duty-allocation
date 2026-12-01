@@ -48,7 +48,7 @@ def test_expired_session_is_logged_out(driver, db, make_user):
     log_in_as_new_user(driver, make_user)
     # 時計を進める代わりに、このブラウザーのセッションの期限を過去にする
     updated = db.execute(
-        "UPDATE sessions SET expires_dt = now() - interval '1 second' WHERE token_hash = %s",
+        "UPDATE sessions SET expires_dt = LOCALTIMESTAMP - interval '1 second' WHERE token_hash = %s",
         (session_token_hash(driver),),
     ).rowcount
     assert updated == 1
@@ -117,14 +117,14 @@ def test_login_removes_expired_sessions(driver, db, make_user):
     stale_hash = f"e2e-stale-{uuid.uuid4().hex}"
     db.execute(
         "INSERT INTO sessions (token_hash, user_id, expires_dt) "
-        "SELECT %s, id, now() - interval '1 day' FROM users WHERE login_id = %s",
+        "SELECT %s, id, LOCALTIMESTAMP - interval '1 day' FROM users WHERE login_id = %s",
         (stale_hash, other),
     )
 
     log_in_as_new_user(driver, make_user)
 
     assert db.execute("SELECT 1 FROM sessions WHERE token_hash = %s", (stale_hash,)).fetchone() is None
-    assert db.execute("SELECT count(*) AS n FROM sessions WHERE expires_dt <= now()").fetchone()["n"] == 0
+    assert db.execute("SELECT count(*) AS n FROM sessions WHERE expires_dt <= LOCALTIMESTAMP").fetchone()["n"] == 0
     # 自分の新しいセッションは残っている
     assert db.execute(
         "SELECT 1 FROM sessions WHERE token_hash = %s", (session_token_hash(driver),)

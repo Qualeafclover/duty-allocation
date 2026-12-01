@@ -183,7 +183,7 @@ async function initialize() {
         if (me.role !== "admin") { location.replace("/home.html"); return; }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
-        $("today").textContent = new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "short" });
+        $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         await refresh();
         document.querySelector("#page-dashboard").classList.add("active");
         const initial = location.hash.slice(1);

@@ -17,7 +17,8 @@
             </div>
 
             <div class="nav-label">メニュー</div>
-            <a class="nav-item active" href="/home.html"><span class="nav-icon">⌂</span>マイページ</a>
+            <a class="nav-item active" href="#home" data-page="home"><span class="nav-icon">⌂</span>マイページ</a>
+            <a class="nav-item" href="#calendar" data-page="calendar"><span class="nav-icon">▦</span>非番日時登録</a>
 
             <div class="sidebar-bottom">
                 <div class="profile-card">
@@ -38,7 +39,7 @@
                 </div>
             </header>
 
-            <section class="page active">
+            <section class="page active" id="page-home">
                 <div class="page-heading">
                     <div>
                         <p class="eyebrow">MY PAGE</p>
@@ -74,12 +75,96 @@
                     </div>
                     <ul class="member-list" id="users"></ul>
                 </div>
+
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。</p></div></div>
+                    <form id="password-form" class="user-form password-form">
+                        <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
+                        <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+                        <button class="primary-btn" type="submit">パスワードを変更</button>
+                    </form>
+                    <p class="form-message" id="password-message" role="status" aria-live="polite" hidden></p>
+                </div>
+            </section>
+
+            <section class="page" id="page-calendar">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">UNAVAILABLE DATES</p>
+                        <h1>非番日時登録</h1>
+                        <p class="subheading">非番の日程を登録し、カレンダーで確認できます。</p>
+                    </div>
+                </div>
+
+                <div class="content-card user-tools calendar-card">
+                    <div class="table-toolbar"><div><h2>非番カレンダー</h2><p>登録した非番日を月ごとに確認できます。</p></div></div>
+                    <div class="calendar-toolbar">
+                        <button type="button" class="secondary-btn" id="calendar-prev" aria-label="前の月">‹</button>
+                        <strong id="calendar-month" aria-live="polite"></strong>
+                        <button type="button" class="secondary-btn" id="calendar-next" aria-label="次の月">›</button>
+                    </div>
+                    <div class="calendar-grid" id="unavailable-calendar" role="grid" aria-label="非番カレンダー"></div>
+                    <p class="calendar-legend"><i></i> 終日非番 <i class="partial"></i> 一部の時間だけ非番</p>
+                </div>
+
+                <div class="content-card user-tools">
+                    <div class="table-toolbar">
+                        <div><h2>非番の日程</h2><p>非番の日時の範囲を登録できます。</p></div>
+                        <label class="toggle"><input type="checkbox" id="show-past"> 過去の日程も表示</label>
+                    </div>
+                    <form id="unavailable-form" class="user-form">
+                        <label>開始日<input type="date" name="start_date" required></label>
+                        <label>開始時刻<input type="time" name="start_time" value="00:00" required></label>
+                        <label>終了日<input type="date" name="end_date" required></label>
+                        <label>終了時刻<input type="time" name="end_time" value="23:59" required></label>
+                        <label class="wide-field">公開メモ（任意・500文字まで）
+                            <textarea name="details" id="details" rows="3" maxlength="500" placeholder="例: 出張"></textarea>
+                            <span class="field-hint">
+                                <small>このメモはほかのメンバー全員が見られます。個人的な内容は書かないでください。</small>
+                                <small class="char-count" id="details-count">0 / 500</small>
+                            </span>
+                        </label>
+                        <button class="primary-btn" type="submit">日程を登録</button>
+                    </form>
+                    <p class="form-message" id="unavailable-message" role="status"></p>
+                    <ul id="unavailable-list" class="unavailable-list"></ul>
+                </div>
+
             </section>
         </main>
     </div>
 
     <script>
-        const formatDate = (value) => new Date(value).toLocaleString("ja-JP");
+        // ===== 日時 =====
+        // 日時はすべてタイムゾーンなしの日本時間でやり取りする（例: 2026-12-01T09:00:00）。
+        // JavaScript の Date はブラウザーのタイムゾーンで時刻をずらしてしまうので、
+        // 「UTC の Date」として読み、計算や表示にも UTC 用のメソッドだけを使う。
+        // こうすると、パソコンのタイムゾーンが何であっても、保存した数字のまま扱える
+
+        // "2026-12-01T09:00:00" → Date（秒より細かい部分は無視する）
+        const parseDateTime = (value) => new Date(`${value.slice(0, 19)}Z`);
+        // Date → "2026-12-01T09:00:00"（API に送る形式）
+        const toDateTimeValue = (date) => date.toISOString().slice(0, 19);
+        // Date → "2026-12-01" と "09:00"（入力欄の形式）
+        const toDateValue = (date) => date.toISOString().slice(0, 10);
+        const toTimeValue = (date) => date.toISOString().slice(11, 16);
+
+        // Date → "2026/12/1 09:00"（画面に出す形式）
+        function formatDateTime(date) {
+            return date.toLocaleString("ja-JP", {
+                timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+            });
+        }
+
+        // 今の日本時間。ここだけはタイムゾーンが必要（パソコンの時計は UTC の時刻を持っているため）
+        function nowInJapan() {
+            // sv-SE（スウェーデン語）の書式は "2026-12-01 21:00:00" になるので、そのまま読める
+            const text = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" });
+            return parseDateTime(text.replace(" ", "T"));
+        }
+
+        let unavailableEntries = [];
+        let calendarMonth = new Date(nowInJapan().getUTCFullYear(), nowInJapan().getUTCMonth(), 1);
 
         function memberRow(user, me) {
             const item = document.createElement("li");
@@ -126,16 +211,304 @@
             document.getElementById("badge-login-id").textContent = me.login_id;
             document.getElementById("welcome").textContent = `ようこそ、${me.name} さん`;
             document.getElementById("login-id").textContent = me.login_id;
-            document.getElementById("login-dt").textContent = formatDate(me.login_dt);
-            document.getElementById("expires-dt").textContent = formatDate(me.expires_dt);
+            document.getElementById("login-dt").textContent = formatDateTime(parseDateTime(me.login_dt));
+            document.getElementById("expires-dt").textContent = formatDateTime(parseDateTime(me.expires_dt));
             document.getElementById("points").textContent = `${me.task_points} pt`;
 
             const users = await fetch("/api/users").then((r) => r.json());
             document.getElementById("member-count").textContent = users.length;
             document.getElementById("users").replaceChildren(...users.map((user) => memberRow(user, me)));
 
+            await loadUnavailable();
+
             document.getElementById("content").hidden = false;
         }
+
+        // 失敗したレスポンスから、画面に出すメッセージを取り出す
+        async function errorMessage(response, fallback) {
+            // 本文が JSON でない場合（サーバーの内部エラーなど）もある
+            const body = await response.json().catch(() => ({}));
+            // HTTPException のエラーなら、detail は日本語の文字列
+            if (typeof body.detail === "string") return body.detail;
+            // FastAPI の入力チェック（422）では、detail は文字列ではなく配列になる
+            if (response.status === 422) return "入力内容を確認してください。";
+            return fallback;
+        }
+
+        function showMessage(id, message, error = false) {
+            const element = document.getElementById(id);
+            element.textContent = message;
+            element.classList.toggle("error", error);
+            element.hidden = false;
+        }
+
+        function showPage(pageName) {
+            const calendar = pageName === "calendar";
+            document.getElementById("page-home").classList.toggle("active", !calendar);
+            document.getElementById("page-calendar").classList.toggle("active", calendar);
+            document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
+                link.classList.toggle("active", link.dataset.page === pageName);
+            });
+            document.querySelector(".breadcrumb strong").textContent = calendar ? "非番日時登録" : "マイページ";
+            document.getElementById("sidebar").classList.remove("open");
+        }
+
+        document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
+            link.addEventListener("click", (event) => {
+                event.preventDefault();
+                showPage(link.dataset.page);
+            });
+        });
+
+        async function loadUnavailable() {
+            const response = await fetch("/api/me/unavailable");
+            if (!response.ok) return;
+            unavailableEntries = await response.json();
+            renderUnavailableCalendar();
+            renderUnavailableList();
+        }
+
+        // 終了時刻の 23:59 は「その日の終わりまで」とみなし、翌日 0:00 として保存する。
+        // こうすると 0:00〜23:59 が終日になる。表示するときは逆に、0:00 で終わる日程を
+        // 前の日の 23:59 までとして見せる
+        const ONE_MINUTE = 60 * 1000;
+        function endForSaving(dateValue, timeValue) {
+            const end = parseDateTime(`${dateValue}T${timeValue}:00`);
+            return timeValue === "23:59" ? new Date(end.getTime() + ONE_MINUTE) : end;
+        }
+        function endForDisplay(entry) {
+            const end = parseDateTime(entry.end_dt);
+            return end.getUTCHours() === 0 && end.getUTCMinutes() === 0 ? new Date(end.getTime() - ONE_MINUTE) : end;
+        }
+
+        const entryStart = (entry) => parseDateTime(entry.start_dt);
+        const entryEnd = (entry) => parseDateTime(entry.end_dt);
+
+        // 一覧を表示する。終わった日程は「過去の日程も表示」がオンのときだけ出す
+        function renderUnavailableList() {
+            const showPast = document.getElementById("show-past").checked;
+            const now = nowInJapan();
+            const entries = unavailableEntries.filter((entry) => showPast || entryEnd(entry) > now);
+            const hiddenCount = unavailableEntries.length - entries.length;
+            const list = document.getElementById("unavailable-list");
+            list.replaceChildren();
+            for (const entry of entries) {
+                const item = document.createElement("li");
+                if (entryEnd(entry) <= now) item.className = "past";
+                const label = document.createElement("span");
+                label.className = "unavailable-label";
+                const start = entryStart(entry);
+                const end = endForDisplay(entry);
+                label.textContent = `${formatDateTime(start)} 〜 ${formatDateTime(end)}${entry.details ? `　${entry.details}` : ""}`;
+                const edit = document.createElement("button");
+                edit.type = "button";
+                edit.className = "secondary-btn";
+                edit.textContent = "編集";
+                edit.addEventListener("click", () => {
+                    const form = document.getElementById("unavailable-form");
+                    const start = entryStart(entry);
+                    const end = endForDisplay(entry);
+                    form.elements.start_date.value = toDateValue(start);
+                    form.elements.start_time.value = toTimeValue(start);
+                    form.elements.end_date.value = toDateValue(end);
+                    form.elements.end_time.value = toTimeValue(end);
+                    form.elements.details.value = entry.details || "";
+                    // JavaScript で値を入れても input イベントは起きないので、ここで数え直す
+                    updateDetailsCount();
+                    form.dataset.editingId = entry.id;
+                    form.querySelector("button[type=submit]").textContent = "変更を保存";
+                    document.getElementById("unavailable-message").textContent = "変更内容を入力して保存してください。";
+                    form.scrollIntoView({ behavior: "smooth", block: "center" });
+                });
+                const remove = document.createElement("button");
+                remove.type = "button";
+                remove.className = "secondary-btn";
+                remove.textContent = "削除";
+                remove.addEventListener("click", async () => {
+                    try {
+                        const result = await fetch(`/api/me/unavailable/${entry.id}`, { method: "DELETE" });
+                        if (result.ok) {
+                            if (document.getElementById("unavailable-form").dataset.editingId === String(entry.id)) resetUnavailableForm();
+                            showMessage("unavailable-message", "日程を削除しました。");
+                            loadUnavailable();
+                        } else {
+                            showMessage("unavailable-message", await errorMessage(result, "日程を削除できませんでした。"), true);
+                        }
+                    } catch {
+                        showMessage("unavailable-message", "通信に失敗しました。時間をおいて再度お試しください。", true);
+                    }
+                });
+                const actions = document.createElement("span");
+                actions.className = "unavailable-actions";
+                actions.append(edit, remove);
+                item.append(label, actions);
+                list.append(item);
+            }
+            if (!entries.length) {
+                const item = document.createElement("li");
+                item.textContent = hiddenCount
+                    ? `これからの日程はありません（過去の日程: ${hiddenCount} 件）。`
+                    : "登録された日程はありません。";
+                list.append(item);
+            }
+        }
+
+        document.getElementById("show-past").addEventListener("change", renderUnavailableList);
+
+        // dayStart〜dayEnd のうち、日程で埋まっている時間（ミリ秒）。
+        // 9:00〜12:00 と 12:00〜24:00 のように、複数の日程で 1 日が埋まる場合も数える
+        function coveredTime(entries, dayStart, dayEnd) {
+            const ranges = entries
+                .map((entry) => [Math.max(entryStart(entry), dayStart), Math.min(entryEnd(entry), dayEnd)])
+                .sort((a, b) => a[0] - b[0]);
+            let total = 0;
+            let reached = dayStart.getTime();  // ここまでは数え終わった
+            for (const [start, end] of ranges) {
+                if (end > reached) {
+                    total += end - Math.max(start, reached);
+                    reached = end;
+                }
+            }
+            return total;
+        }
+
+        function renderUnavailableCalendar() {
+            const year = calendarMonth.getFullYear();
+            const month = calendarMonth.getMonth();
+            document.getElementById("calendar-month").textContent = `${year}年${month + 1}月`;
+            const grid = document.getElementById("unavailable-calendar");
+            grid.replaceChildren();
+            for (const day of ["月", "火", "水", "木", "金", "土", "日"]) {
+                const heading = document.createElement("span");
+                heading.className = "calendar-weekday";
+                heading.setAttribute("role", "columnheader");
+                heading.textContent = day;
+                grid.append(heading);
+            }
+            const firstWeekday = (new Date(year, month, 1).getDay() + 6) % 7;
+            const daysInMonth = new Date(year, month + 1, 0).getDate();
+            for (let blank = 0; blank < firstWeekday; blank++) {
+                const empty = document.createElement("span");
+                empty.className = "calendar-empty";
+                empty.setAttribute("aria-hidden", "true");
+                grid.append(empty);
+            }
+            for (let day = 1; day <= daysInMonth; day++) {
+                // その日の 0:00 と翌日の 0:00（日時と同じく UTC の Date として作る）
+                const dayStart = new Date(Date.UTC(year, month, day));
+                const dayEnd = new Date(Date.UTC(year, month, day + 1));
+                // この日に少しでも重なる日程
+                const entries = unavailableEntries.filter((entry) =>
+                    entryStart(entry) < dayEnd && entryEnd(entry) > dayStart);
+                const cell = document.createElement("span");
+                cell.className = "calendar-day";
+                if (entries.length) {
+                    const fullDay = coveredTime(entries, dayStart, dayEnd) >= dayEnd - dayStart;
+                    cell.classList.add(fullDay ? "unavailable" : "partial");
+                    cell.title = entries
+                        .map((entry) => `${formatDateTime(entryStart(entry))} 〜 ${formatDateTime(endForDisplay(entry))}${entry.details ? `　${entry.details}` : ""}`)
+                        .join("\n");
+                }
+                cell.setAttribute("role", "gridcell");
+                cell.textContent = day;
+                grid.append(cell);
+            }
+        }
+
+        document.getElementById("calendar-prev").addEventListener("click", () => {
+            calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
+            renderUnavailableCalendar();
+        });
+        document.getElementById("calendar-next").addEventListener("click", () => {
+            calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
+            renderUnavailableCalendar();
+        });
+
+        // メモの文字数を「12 / 500」の形で表示する。上限に達したら赤くする
+        function updateDetailsCount() {
+            const details = document.getElementById("details");
+            const count = document.getElementById("details-count");
+            count.textContent = `${details.value.length} / ${details.maxLength}`;
+            count.classList.toggle("full", details.value.length >= details.maxLength);
+        }
+        document.getElementById("details").addEventListener("input", updateDetailsCount);
+
+        function resetUnavailableForm() {
+            const form = document.getElementById("unavailable-form");
+            form.reset();
+            updateDetailsCount();
+            delete form.dataset.editingId;
+            form.querySelector("button[type=submit]").textContent = "日程を登録";
+        }
+
+        // 開始日を選んだとき、終了日が空か開始日より前なら、開始日と同じ日にする。
+        // 時刻は初期値のままなので、日付を 1 つ選ぶだけでその日の終日になる
+        document.querySelector('#unavailable-form [name="start_date"]').addEventListener("change", (event) => {
+            const endDate = document.querySelector('#unavailable-form [name="end_date"]');
+            if (!endDate.value || endDate.value < event.target.value) endDate.value = event.target.value;
+        });
+
+        document.getElementById("unavailable-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            const values = Object.fromEntries(new FormData(form));
+            const editingId = form.dataset.editingId;
+            // 入力した日付と時刻を、そのまま "2026-12-01T09:00:00" の形で送る
+            const start = parseDateTime(`${values.start_date}T${values.start_time}:00`);
+            const end = endForSaving(values.end_date, values.end_time);
+            if (isNaN(start) || isNaN(end)) {
+                showMessage("unavailable-message", "日時を正しく入力してください。", true);
+                return;
+            }
+            const data = { start_dt: toDateTimeValue(start), end_dt: toDateTimeValue(end), details: values.details };
+            try {
+                const response = await fetch(editingId ? `/api/me/unavailable/${editingId}` : "/api/me/unavailable", {
+                    method: editingId ? "PUT" : "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+                });
+                if (response.ok) {
+                    resetUnavailableForm();
+                    showMessage("unavailable-message", editingId ? "非番の日程を変更しました。" : "非番の日程を登録しました。");
+                    loadUnavailable();
+                } else {
+                    showMessage("unavailable-message", await errorMessage(response, "日程を登録できませんでした。"), true);
+                }
+            } catch {
+                showMessage("unavailable-message", "通信に失敗しました。時間をおいて再度お試しください。", true);
+            }
+        });
+
+        document.getElementById("password-form").addEventListener("submit", async (event) => {
+            event.preventDefault();
+            // event.currentTarget は最初の await のあと null になるので、先に変数へ入れておく
+            const form = event.currentTarget;
+            const data = Object.fromEntries(new FormData(form));
+            const message = document.getElementById("password-message");
+            message.hidden = true;
+
+            // try で囲むのは通信だけにする。ほかの処理のバグが「通信に失敗」と表示されないように
+            let response;
+            try {
+                response = await fetch("/api/me/password", {
+                    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+                });
+            } catch {
+                message.classList.remove("success");
+                showMessage("password-message", "通信に失敗しました。時間をおいて再度お試しください。", true);
+                return;
+            }
+
+            if (response.ok) {
+                form.reset();
+                message.textContent = "✓ パスワードの変更が完了しました。ほかの端末やブラウザーからはログアウトしました。次回のログインから新しいパスワードをお使いください。";
+                message.classList.remove("error");
+                message.classList.add("success");
+                message.hidden = false;
+                message.scrollIntoView({ behavior: "smooth", block: "center" });
+            } else {
+                message.classList.remove("success");
+                showMessage("password-message", await errorMessage(response, "パスワードを変更できませんでした。"), true);
+            }
+        });
 
         document.getElementById("logout-button").addEventListener("click", async () => {
             await fetch("/api/logout", { method: "POST" });
