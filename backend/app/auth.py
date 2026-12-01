@@ -45,12 +45,12 @@ def authenticate(conn, login_id, password):
 def create_session(conn, user_id):
     """セッションを保存し、ブラウザーに渡すトークンを返す"""
     # 期限切れのセッションは使われないまま残るので、ログインのたびに片付ける
-    conn.execute(text("DELETE FROM sessions WHERE expires_dt <= now()"))
+    conn.execute(text("DELETE FROM sessions WHERE expires_dt <= LOCALTIMESTAMP"))
     token = secrets.token_urlsafe(32)
     conn.execute(
         text(
             "INSERT INTO sessions (token_hash, user_id, expires_dt) "
-            "VALUES (:token_hash, :user_id, now() + :lifetime)"
+            "VALUES (:token_hash, :user_id, LOCALTIMESTAMP + :lifetime)"
         ),
         {"token_hash": _hash_token(token), "user_id": user_id, "lifetime": SESSION_LIFETIME},
     )
@@ -67,7 +67,7 @@ def get_session_user(conn, token):
             "SELECT u.id, u.login_id, u.name, u.role, u.task_points, "
             "       s.created_dt AS login_dt, s.expires_dt "
             "FROM sessions s JOIN users u ON u.id = s.user_id "
-            "WHERE s.token_hash = :token_hash AND s.expires_dt > now() AND u.is_active"
+            "WHERE s.token_hash = :token_hash AND s.expires_dt > LOCALTIMESTAMP AND u.is_active"
         ),
         {"token_hash": _hash_token(token)},
     ).first()
@@ -84,3 +84,11 @@ def delete_session(conn, token):
 def delete_user_sessions(conn, user_id):
     """ユーザーのセッションをすべて削除し、ログアウトさせる"""
     conn.execute(text("DELETE FROM sessions WHERE user_id = :user_id"), {"user_id": user_id})
+
+
+def delete_other_sessions(conn, user_id, token):
+    """今使っているセッション以外を削除し、ほかの端末やブラウザーからログアウトさせる"""
+    conn.execute(
+        text("DELETE FROM sessions WHERE user_id = :user_id AND token_hash <> :token_hash"),
+        {"user_id": user_id, "token_hash": _hash_token(token)},
+    )

@@ -93,6 +93,7 @@ ldd downloads/chromedriver-linux64/chromedriver downloads/chrome-linux64/chrome 
 ## 変更するとき
 
 - **スキーマ:** `db/init.sql` を編集して `make reset` を実行し、`make up` で起動します。このスクリプトはデータベースが空のときだけ実行されます。これは一時的な方法で、チームでスキーマ変更を共有し始める前に Alembic のマイグレーションへ移行します。
+- **日時:** 日時はすべてタイムゾーンなしの日本時間で扱います（データベースは `TIMESTAMP`、API は `2026-12-01T09:00:00` の形）。新しい日時の列も `TIMESTAMPTZ` ではなく `TIMESTAMP` にし、SQL の現在時刻には `now()` ではなく `LOCALTIMESTAMP` を使ってください。フロントエンドでは `home.html` の `parseDateTime` などを使い、`new Date("2026-12-01T09:00")` のようにブラウザーのタイムゾーンで読まないでください。
 - **依存パッケージ:** `uv add <パッケージ名>` を実行し、`pyproject.toml` と `uv.lock` をコミットしてから、`make up` で再ビルドします。
 - **パスワード:** `docker-compose.yml` にあるデータベースのパスワードは開発用です。LINE のトークンなどの本物の秘密情報は絶対にコミットしないでください。
 

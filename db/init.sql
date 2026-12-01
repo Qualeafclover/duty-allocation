@@ -1,3 +1,6 @@
+-- 日時はすべてタイムゾーンなしの日本時間で保存する（例: 2026-12-01 09:00:00）。
+-- 現在時刻は now() ではなく LOCALTIMESTAMP を使う（docker-compose.yml でデータベースを Asia/Tokyo にしている）
+
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     login_id TEXT NOT NULL UNIQUE,
@@ -14,13 +17,13 @@ CREATE TABLE users (
 CREATE TABLE sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    created_dt TIMESTAMPTZ NOT NULL DEFAULT now(),
-    expires_dt TIMESTAMPTZ NOT NULL
+    created_dt TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    expires_dt TIMESTAMP NOT NULL
 );
 
 CREATE TABLE rand_source (
     id SERIAL PRIMARY KEY,
-    avail_dt TIMESTAMPTZ,
+    avail_dt TIMESTAMP,
     rand_val TEXT
 );
 
@@ -35,15 +38,15 @@ CREATE TABLE task_type (
 CREATE TABLE period (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
-    start_dt TIMESTAMPTZ NOT NULL,
-    end_dt TIMESTAMPTZ NOT NULL
+    start_dt TIMESTAMP NOT NULL,
+    end_dt TIMESTAMP NOT NULL
 );
 
 CREATE TABLE raffle (
     id SERIAL PRIMARY KEY,
     period_id INTEGER NOT NULL REFERENCES period(id),
-    start_dt TIMESTAMPTZ,
-    end_dt TIMESTAMPTZ,
+    start_dt TIMESTAMP,
+    end_dt TIMESTAMP,
     rand_source_id INTEGER REFERENCES rand_source(id)
 );
 
@@ -52,8 +55,8 @@ CREATE TABLE task_set (
     task_type_id INTEGER NOT NULL REFERENCES task_type(id),
     period_id INTEGER NOT NULL REFERENCES period(id),
     manpower_need INTEGER NOT NULL,
-    start_dt TIMESTAMPTZ NOT NULL,
-    end_dt TIMESTAMPTZ NOT NULL
+    start_dt TIMESTAMP NOT NULL,
+    end_dt TIMESTAMP NOT NULL
 );
 
 CREATE TABLE assignment (
@@ -66,16 +69,16 @@ CREATE TABLE assignment (
 CREATE TABLE unavailable (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
-    start_dt TIMESTAMPTZ NOT NULL,
-    end_dt TIMESTAMPTZ NOT NULL,
+    start_dt TIMESTAMP NOT NULL,
+    end_dt TIMESTAMP NOT NULL,
     details TEXT
 );
 
 CREATE TABLE log (
     id SERIAL PRIMARY KEY,
     event_name TEXT NOT NULL,
-    log_dt TIMESTAMPTZ NOT NULL DEFAULT now(),
-    reveal_dt TIMESTAMPTZ,
+    log_dt TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    reveal_dt TIMESTAMP,
     details TEXT
 );
 

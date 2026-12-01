@@ -5,6 +5,9 @@ services:
       POSTGRES_USER: duty
       POSTGRES_PASSWORD: password
       POSTGRES_DB: duty
+    # LOCALTIMESTAMP（現在時刻）を日本時間にする。日時はタイムゾーンなしで保存するので、
+    # これがないと現在時刻が UTC になり、セッションの期限などが 9 時間ずれる
+    command: ["postgres", "-c", "timezone=Asia/Tokyo"]
     # VS Code などのツールや E2E テストから接続できるように公開する（このパソコンからのみ接続可能）
     ports:
       - "127.0.0.1:5432:5432"
