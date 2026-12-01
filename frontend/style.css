@@ -387,7 +387,8 @@ body {
     background: #e8ecf3;
 }
 
-/* 一覧表の「無効にする」「有効にする」ボタン */
+/* 一覧表の「ポイント調整」「無効にする」「有効にする」ボタン */
+.adjust-btn,
 .deactivate-btn,
 .activate-btn {
     padding: 6px 10px;
@@ -395,6 +396,16 @@ body {
     background: white;
     font: 500 10px var(--font);
     cursor: pointer;
+}
+
+.adjust-btn {
+    margin-right: 6px;
+    border: 1px solid #cbd8f4;
+    color: var(--blue);
+}
+
+.adjust-btn:hover {
+    background: var(--blue-soft);
 }
 
 .deactivate-btn {

@@ -204,6 +204,116 @@ def test_mixed_users_and_tasks_change_only_the_right_rows(driver, db):
     assert not row_is_active(wait_for_row(driver, wait, "taskTableBody", task_b))
 
 
+# --- ポイントの調整 ---
+
+
+def open_points_form(driver, wait, login_id, points, reason=""):
+    show_page(driver, wait, "users")
+    wait_for_row(driver, wait, "userTableBody", login_id).find_element(By.CLASS_NAME, "adjust-btn").click()
+    points_input = driver.find_element(By.ID, "field-points")
+    points_input.clear()
+    points_input.send_keys(str(points))
+    if reason:
+        driver.find_element(By.ID, "field-reason").send_keys(reason)
+    driver.find_element(By.ID, "saveModal").click()
+
+
+def test_points_are_added_and_subtracted(driver, db, make_user):
+    target, other = make_user(), make_user()
+    wait = open_admin(driver)
+
+    # 上書きではなく加算され、負の数では減算される
+    for points, total, toast_text in [(5, 5, "5 pt を加算しました"), (3, 8, "3 pt を加算しました"), (-2, 6, "2 pt を減算しました")]:
+        open_points_form(driver, wait, target, points)
+        user_in_db(wait, db, target, task_points=total)
+        wait.until(lambda d: f"{total} pt" in table_row(d, "userTableBody", target).text)
+        wait.until(EC.text_to_be_present_in_element((By.ID, "toast"), toast_text))
+        wait.until(lambda d: not modal_is_open(d))
+    user_in_db(wait, db, other, task_points=0)
+
+    # 本人のマイページにも反映される
+    log_out(driver, wait)
+    log_in(driver, target, PASSWORD)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "points"), "6 pt"))
+
+
+def test_points_cannot_go_below_zero(driver, db, make_user):
+    login_id = make_user()
+    db.execute("UPDATE users SET task_points = 3 WHERE login_id = %s", (login_id,))
+    wait = open_admin(driver)
+
+    open_points_form(driver, wait, login_id, -5)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "formError"), "0 未満にできません"))
+    user_in_db(wait, db, login_id, task_points=3)
+
+    # ちょうど 0 になるのはよい
+    driver.find_element(By.ID, "cancelModal").click()
+    open_points_form(driver, wait, login_id, -3)
+    user_in_db(wait, db, login_id, task_points=0)
+
+
+def test_invalid_points_are_rejected(driver, db, make_user):
+    login_id = make_user()
+    user_id = db.execute("SELECT id FROM users WHERE login_id = %s", (login_id,)).fetchone()["id"]
+    wait = open_admin(driver)
+    # ブラウザーの入力チェックで止まる値
+    for points in (1.5, 100001, -100001):
+        open_points_form(driver, wait, login_id, points)
+        assert modal_is_open(driver)
+        assert field_is_invalid(driver, "field-points")
+        driver.find_element(By.ID, "cancelModal").click()
+        assert api(driver, "POST", f"/api/users/{user_id}/points", {"points": points}) == 422
+    # 0 はブラウザーでは止められないので、サーバーのエラーを表示する
+    open_points_form(driver, wait, login_id, 0)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "formError"), "0 以外"))
+    driver.find_element(By.ID, "cancelModal").click()
+    assert api(driver, "POST", f"/api/users/{user_id}/points", {"points": 0}) == 422
+    user_in_db(wait, db, login_id, task_points=0)
+
+
+def test_reason_is_optional_and_not_saved_yet(driver, db, make_user):
+    login_id = make_user()
+    wait = open_admin(driver)
+    open_points_form(driver, wait, login_id, 2, reason="当番を代わってもらったため")
+    user_in_db(wait, db, login_id, task_points=2)
+    # 理由は今後の記録機能のための欄で、まだどこにも保存されない
+    assert driver.find_element(By.ID, "field-reason").get_attribute("required") is None
+
+
+def test_points_total_over_limit_is_rejected(driver, db, make_user):
+    login_id = make_user()
+    limit = 2**31 - 1
+    db.execute("UPDATE users SET task_points = %s WHERE login_id = %s", (limit, login_id))
+    wait = open_admin(driver)
+    open_points_form(driver, wait, login_id, 1)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "formError"), "上限"))
+    user_in_db(wait, db, login_id, task_points=limit)
+
+
+def test_points_only_for_active_regular_users(driver, db, make_user):
+    login_id = make_user()
+    user_id = db.execute(
+        "UPDATE users SET is_active = false WHERE login_id = %s RETURNING id", (login_id,)
+    ).fetchone()["id"]
+    admin = db.execute("SELECT id, task_points FROM users WHERE login_id = 'admin'").fetchone()
+    wait = open_admin(driver)
+    show_page(driver, wait, "users")
+    set_show_inactive(driver, "users", True)
+    row = wait_for_row(driver, wait, "userTableBody", login_id)
+    assert row.find_elements(By.CLASS_NAME, "adjust-btn") == []
+
+    # 管理者の行にはポイントもボタンも出ない
+    admin_row = wait_for_row(driver, wait, "userTableBody", "管理者")  # サンプルの管理者の表示名
+    assert admin_row.find_elements(By.CLASS_NAME, "adjust-btn") == []
+    assert admin_row.find_elements(By.TAG_NAME, "td")[2].text == "—"
+
+    assert api(driver, "POST", f"/api/users/{user_id}/points", {"points": 1}) == 400
+    assert api(driver, "POST", f"/api/users/{admin['id']}/points", {"points": 1}) == 400
+    assert api(driver, "POST", "/api/users/2147483647/points", {"points": 1}) == 404
+    user_in_db(wait, db, login_id, task_points=0)
+    user_in_db(wait, db, "admin", task_points=admin["task_points"])
+
+
 # --- 入力エラー ---
 # ブラウザーの入力チェック（minlength など）と、それを通さずに API を呼んだときのサーバーのチェックの両方を確かめる
 
