@@ -815,6 +815,23 @@ tr.inactive .user-avatar {
     font-size: 9px;
 }
 
+.field select {
+    width: 100%;
+    height: 41px;
+    padding: 0 11px;
+    border: 1px solid #dfe4ec;
+    border-radius: 7px;
+    outline: none;
+    background: var(--surface);
+    color: var(--ink);
+    font: 12px var(--font);
+}
+
+.field select:focus {
+    border-color: #7d9ce3;
+    box-shadow: 0 0 0 3px rgba(50, 105, 216, 0.08);
+}
+
 .form-error {
     min-height: 18px;
     margin: 0 0 12px;
@@ -1323,5 +1340,74 @@ tr.inactive .user-avatar {
 
     .search-wrap {
         width: 100%;
+    }
+}
+
+/* --- 抽選 --- */
+
+.raffle-form {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 16px;
+    padding: 22px 22px 6px;
+}
+
+.raffle-form .primary-btn {
+    margin-top: 23px;
+    height: 41px;
+}
+
+.raffle-summary {
+    margin: 26px 0 0;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.raffle-summary strong {
+    color: var(--ink);
+}
+
+.raffle-round {
+    margin-top: 14px;
+}
+
+.raffle-round h2 small {
+    margin-left: 8px;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 400;
+}
+
+.raffle-warning {
+    margin: 0;
+    padding: 15px 22px;
+    color: var(--red);
+    font-size: 11px;
+}
+
+.status-badge.won {
+    background: var(--green-soft);
+    color: var(--green);
+}
+
+.status-badge.lost {
+    background: #f2f4f8;
+    color: var(--muted);
+}
+
+.status-badge.excluded {
+    background: #fbeeee;
+    color: var(--red);
+}
+
+@media (max-width: 650px) {
+    .raffle-form {
+        grid-template-columns: 1fr;
+        gap: 0;
+    }
+
+    .raffle-form .primary-btn {
+        margin: 0 0 16px;
     }
 }

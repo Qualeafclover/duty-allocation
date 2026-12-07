@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, NaiveDatetime
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import DataError, IntegrityError
 
-from app import auth
+from app import auth, raffle
 from app.seed import seed_sample_users
 
 engine = create_engine(os.environ["DATABASE_URL"])
@@ -231,6 +231,33 @@ def set_task_active(task_id: int, body: ActiveUpdate, session: str | None = Cook
     if row is None:
         raise HTTPException(status_code=404, detail="任務が見つかりません")
     return dict(row._mapping)
+
+
+class RaffleDraw(BaseModel):
+    # 抽選するセット。GET /api/raffle/sets が返す task_type_id・start_dt・end_dt をそのまま送る
+    task_type_id: int
+    start_dt: NaiveDatetime
+    end_dt: NaiveDatetime
+    # 省略すると乱数で決める。同じ値なら同じ結果になる
+    seed: int | None = Field(default=None, ge=0, le=raffle.SEED_MAX)
+
+
+@app.get("/api/raffle/sets")
+def list_raffle_sets(session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.connect() as conn:
+        return raffle.list_sets(conn)
+
+
+@app.post("/api/raffle/draw")
+def draw_raffle(body: RaffleDraw, session: str | None = Cookie(default=None)):
+    """抽選して結果を返す。結果はまだデータベースに保存しない"""
+    require_admin(session)
+    with engine.connect() as conn:
+        result = raffle.draw(conn, body.task_type_id, body.start_dt, body.end_dt, body.seed)
+    if result is None:
+        raise HTTPException(status_code=404, detail="抽選するセットが見つかりません")
+    return result
 
 
 class LoginRequest(BaseModel):
