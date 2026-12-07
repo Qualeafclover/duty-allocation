@@ -19,7 +19,9 @@ logger = logging.getLogger("uvicorn.error")
 
 def check_schema(conn):
     """古い init.sql で作られたデータベースなら、分かりやすいメッセージで止める"""
-    has_sessions = conn.execute(text("SELECT to_regclass('sessions') IS NOT NULL")).scalar()
+    has_sessions = conn.execute(
+        text("SELECT to_regclass('sessions') IS NOT NULL AND to_regclass('app_settings') IS NOT NULL")
+    ).scalar()
     has_columns = conn.execute(
         text(
             "SELECT count(*) = 3 FROM information_schema.columns "
@@ -309,7 +311,15 @@ def format_range(start_dt, end_dt):
 
 def check_unavailable_rules(conn, user_id, body, editing=None):
     """過去の日時と、ほかの日程との重なりを確かめる。editing は変更する日程の行（新規登録なら None）。
-    呼ぶ前に lock_user でユーザーの行をロックしておく"""
+    どちらの確認も、管理者の「詳細設定」でオフにできる。呼ぶ前に lock_user でユーザーの行をロックしておく"""
+    settings = get_settings(conn)
+    if settings.reject_past_unavailable:
+        check_not_past(conn, body, editing)
+    if settings.reject_overlapping_unavailable:
+        check_no_overlap(conn, user_id, body, editing)
+
+
+def check_not_past(conn, body, editing):
     now = conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
     if editing is not None and editing.end_dt <= now:
         raise HTTPException(status_code=400, detail="終了した日程は変更できません")
@@ -319,6 +329,9 @@ def check_unavailable_rules(conn, user_id, body, editing=None):
         raise HTTPException(status_code=422, detail="過去の日時は登録できません。開始日時を現在より後にしてください")
     if body.end_dt <= now:
         raise HTTPException(status_code=422, detail="過去の日時は登録できません。終了日時を現在より後にしてください")
+
+
+def check_no_overlap(conn, user_id, body, editing):
     # 端がちょうど接するだけ（9:00〜12:00 と 12:00〜15:00）は重なりとみなさない
     overlap = conn.execute(
         text("SELECT start_dt, end_dt FROM unavailable "
@@ -405,6 +418,41 @@ def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default
         )
     if result.rowcount == 0:
         raise HTTPException(status_code=404, detail="日程が見つかりません")
+
+
+# ===== 詳細設定 =====
+
+SETTINGS_COLUMNS = "reject_past_unavailable, reject_overlapping_unavailable"
+
+
+def get_settings(conn):
+    return conn.execute(text(f"SELECT {SETTINGS_COLUMNS} FROM app_settings WHERE id = 1")).one()
+
+
+class SettingsUpdate(BaseModel):
+    reject_past_unavailable: bool
+    reject_overlapping_unavailable: bool
+
+
+@app.get("/api/settings")
+def read_settings(session: str | None = Cookie(default=None)):
+    """一般ユーザーも、画面にルールを表示するために読む"""
+    require_user(session)
+    with engine.connect() as conn:
+        return dict(get_settings(conn)._mapping)
+
+
+@app.put("/api/settings")
+def update_settings(body: SettingsUpdate, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("UPDATE app_settings SET reject_past_unavailable = :reject_past_unavailable, "
+                 "reject_overlapping_unavailable = :reject_overlapping_unavailable "
+                 f"WHERE id = 1 RETURNING {SETTINGS_COLUMNS}"),
+            body.model_dump(),
+        ).one()
+    return dict(row._mapping)
 
 
 def start_session(body, response, master):

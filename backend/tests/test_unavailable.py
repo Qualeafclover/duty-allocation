@@ -49,8 +49,18 @@ def test_memo_up_to_500_characters():
 
 # --- 過去の日時・期間の重なり（データベースを使う） ---
 
+def set_rules(conn, past=True, overlap=True):
+    """管理者の「詳細設定」を変える（テストの終わりにロールバックされる）"""
+    conn.execute(
+        text("UPDATE app_settings SET reject_past_unavailable = :past, reject_overlapping_unavailable = :overlap"),
+        {"past": past, "overlap": overlap},
+    )
+
+
 @pytest.fixture
 def user_id(conn):
+    # 開発用のデータベースで設定がオフにされていても、ルールがオンの状態で確かめる
+    set_rules(conn)
     return conn.execute(
         text("INSERT INTO users (login_id, name) VALUES ('unit-unavailable', 'ユニット') RETURNING id")
     ).scalar()
@@ -157,3 +167,34 @@ def test_finished_entry_cannot_be_edited(conn, user_id, now):
     error = rejected(conn, user_id, entry(now + timedelta(days=1), now + timedelta(days=2)), editing)
     assert error.status_code == 400
     assert "終了した日程は変更できません" in error.detail
+
+
+# --- 詳細設定でルールをオフにしたとき ---
+
+def test_past_entry_passes_when_past_rule_is_off(conn, user_id, now):
+    set_rules(conn, past=False)
+    check_unavailable_rules(conn, user_id, entry(now - timedelta(days=3), now - timedelta(days=2)))
+
+
+def test_finished_entry_can_be_edited_when_past_rule_is_off(conn, user_id, now):
+    set_rules(conn, past=False)
+    editing = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
+    check_unavailable_rules(conn, user_id, entry(now - timedelta(days=3), now - timedelta(days=1)), editing)
+
+
+def test_overlap_passes_when_overlap_rule_is_off(conn, user_id, now):
+    set_rules(conn, overlap=False)
+    day = now + timedelta(days=1)
+    insert(conn, user_id, day, day + timedelta(hours=3))
+    check_unavailable_rules(conn, user_id, entry(day + timedelta(hours=1), day + timedelta(hours=4)))
+
+
+def test_rules_are_independent(conn, user_id, now):
+    day = now + timedelta(days=1)
+    insert(conn, user_id, day, day + timedelta(hours=3))
+    # 重なりだけオフ: 過去はまだ断る
+    set_rules(conn, overlap=False)
+    assert "過去の日時" in rejected(conn, user_id, entry(now - timedelta(hours=1), now + timedelta(hours=1))).detail
+    # 過去だけオフ: 重なりはまだ断る
+    set_rules(conn, past=False)
+    assert rejected(conn, user_id, entry(day + timedelta(hours=1), day + timedelta(hours=4))).status_code == 409

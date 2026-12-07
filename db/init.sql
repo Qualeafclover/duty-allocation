@@ -22,6 +22,16 @@ CREATE TABLE sessions (
     expires_dt TIMESTAMP NOT NULL
 );
 
+-- 管理者が「詳細設定」で変更できる設定。行は id = 1 の 1 行だけ
+CREATE TABLE app_settings (
+    id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    -- 非番の日程: 過去の日時の登録・変更を断る
+    reject_past_unavailable BOOLEAN NOT NULL DEFAULT true,
+    -- 非番の日程: 同じユーザーの登録済みの日程と期間が重なる登録・変更を断る
+    reject_overlapping_unavailable BOOLEAN NOT NULL DEFAULT true
+);
+INSERT INTO app_settings DEFAULT VALUES;
+
 CREATE TABLE rand_source (
     id SERIAL PRIMARY KEY,
     avail_dt TIMESTAMP,

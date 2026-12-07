@@ -16,6 +16,7 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
+      <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
       <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
       <div class="sidebar-bottom">
@@ -73,6 +74,28 @@
           <div class="table-toolbar"><div><h2>登録済み任務</h2><p><span id="taskTableCount">0</span> 件の任務</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="taskShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="taskSearch" type="search" placeholder="任務名で検索"></div></div></div>
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-heading">
+          <div><p class="eyebrow">SETTINGS</p><h1>詳細設定</h1><p class="subheading">システム全体のルールを変更します。変更はすべてのユーザーにすぐ反映されます。</p></div>
+        </div>
+        <div class="content-card user-tools">
+          <div class="table-toolbar"><div><h2>非番日程のルール</h2><p>ユーザーが非番の日程を登録・変更するときの確認です。オフにすると、その確認を行いません。</p></div></div>
+          <form id="settingsForm" class="settings-form">
+            <label class="setting-row">
+              <input type="checkbox" name="reject_past_unavailable">
+              <span><strong>過去の日時の登録を拒否する</strong><small>開始日時が現在より前の日程は登録できません。終わった日程は変更できません。</small></span>
+            </label>
+            <label class="setting-row">
+              <input type="checkbox" name="reject_overlapping_unavailable">
+              <span><strong>期間が重なる日程の登録を拒否する</strong><small>同じユーザーの登録済みの日程と期間が重なる日程は、登録・変更できません（端が接するだけなら登録できます）。</small></span>
+            </label>
+            <div class="settings-actions"><button class="primary-btn" type="submit" id="saveSettings">設定を保存</button></div>
+          </form>
+          <p class="form-message" id="settingsMessage" role="status" aria-live="polite" hidden></p>
+          <p class="settings-note">オフにしていたあいだに登録された日程は、あとでオンに戻してもそのまま残ります。</p>
         </div>
       </section>
 

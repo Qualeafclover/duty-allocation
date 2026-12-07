@@ -283,3 +283,14 @@ def test_logged_in_master_is_sent_to_admin_page(driver, make_user):
     for page in ("/", "/home.html", "/master.html"):
         driver.get(f"{BASE_URL}{page}")
         wait.until(EC.url_contains("/admin.html"))
+
+
+def test_sidebar_menu_is_clickable_on_a_short_screen(driver, make_user):
+    # マスター管理者はメニューが多い。縦が短い画面でも、下のアカウント欄にメニューが隠れない
+    driver.set_window_size(1200, 480)
+    _, wait = open_console(driver, make_user)
+    for page in ("dashboard", "users", "tasks", "settings", "admins", "account"):
+        item = driver.find_element(By.CSS_SELECTOR, f'.nav-item[data-page="{page}"]')
+        driver.execute_script("arguments[0].scrollIntoView({block: 'center'})", item)
+        wait.until(EC.element_to_be_clickable(item)).click()
+        wait.until(EC.visibility_of_element_located((By.ID, f"page-{page}")))

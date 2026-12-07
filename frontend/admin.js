@@ -28,7 +28,7 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", admins: "管理者の管理", account: "アカウント設定" };
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 function showPage(page) {
@@ -145,11 +145,20 @@ function renderAdmins() {
     }
 }
 
+// 詳細設定のチェックボックスに、保存されている値を入れる
+function renderSettings(settings) {
+    for (const [name, value] of Object.entries(settings)) {
+        const input = $("settingsForm").elements[name];
+        if (input) input.checked = value;
+    }
+}
+
 async function refresh() {
-    [users, tasks, admins] = await Promise.all([
-        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [],
+    let settings;
+    [users, tasks, admins, settings] = await Promise.all([
+        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [], api("/api/settings"),
     ]);
-    renderUsers(); renderTasks(); renderAdmins();
+    renderUsers(); renderTasks(); renderAdmins(); renderSettings(settings);
 }
 
 function openModal(type, user = null) {
@@ -273,6 +282,27 @@ $("modalForm").addEventListener("submit", async (event) => {
         closeModal(); await refresh(); toast(message);
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }
+});
+$("settingsForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const message = $("settingsMessage");
+    message.hidden = true;
+    $("saveSettings").disabled = true;
+    // チェックボックスは、オフだと FormData に入らないので、1 つずつ読む
+    const values = Object.fromEntries(
+        [...form.querySelectorAll("input[type=checkbox]")].map((input) => [input.name, input.checked]));
+    try {
+        renderSettings(await api("/api/settings", { method: "PUT", body: JSON.stringify(values) }));
+        message.textContent = "✓ 設定を保存しました。";
+        message.classList.remove("error"); message.classList.add("success");
+    } catch (error) {
+        message.textContent = error.message;
+        message.classList.remove("success"); message.classList.add("error");
+    } finally {
+        message.hidden = false;
+        $("saveSettings").disabled = false;
+    }
 });
 $("passwordForm").addEventListener("submit", async (event) => {
     event.preventDefault();
