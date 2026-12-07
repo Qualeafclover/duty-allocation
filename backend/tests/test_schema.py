@@ -1,5 +1,6 @@
 import pytest
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 
 from app.main import check_schema
 
@@ -33,3 +34,20 @@ def test_column_with_timezone_fails_with_reset_message(conn):
     conn.execute(text("ALTER TABLE log ALTER COLUMN log_dt TYPE TIMESTAMPTZ"))
     with pytest.raises(RuntimeError, match="make reset"):
         check_schema(conn)
+
+
+def test_role_without_master_fails_with_reset_message(conn):
+    # マスター管理者（role = 'master'）を入れられない、以前の users テーブルのふりをする。
+    # NOT VALID にして、すでにある master の行は確かめさせない（ロールバックされるので元に戻る）
+    conn.execute(text("ALTER TABLE users DROP CONSTRAINT users_role_check"))
+    conn.execute(text(
+        "ALTER TABLE users ADD CONSTRAINT users_role_check CHECK (role IN ('admin', 'user')) NOT VALID"
+    ))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+def test_master_role_can_be_stored(conn):
+    conn.execute(text("INSERT INTO users (login_id, name, role) VALUES ('unit-master', 'マスター', 'master')"))
+    with pytest.raises(IntegrityError):
+        conn.execute(text("INSERT INTO users (login_id, name, role) VALUES ('unit-bad', '不正', 'owner')"))

@@ -34,7 +34,7 @@ def _hash_token(token):
 def authenticate(conn, login_id, password):
     """ユーザーIDとパスワードが合えばユーザーの行を、合わなければ None を返す"""
     user = conn.execute(
-        text("SELECT id, password_hash, is_active FROM users WHERE login_id = :login_id"),
+        text("SELECT id, password_hash, role, is_active FROM users WHERE login_id = :login_id"),
         {"login_id": login_id},
     ).first()
     if not verify_password(user.password_hash if user else None, password):

@@ -43,10 +43,11 @@
 
             <button type="submit" id="login-button" class="primary-btn block-btn">ログイン</button>
         </form>
+        <p class="auth-switch"><a href="/master.html">マスター管理者の方はこちら</a></p>
     </main>
 
     <script>
-        const destination = (me) => me.role === "admin" ? "/admin.html" : "/home.html";
+        const destination = (me) => me.role === "user" ? "/home.html" : "/admin.html";
 
         // ログイン済みならフォームを飛ばして、管理者ページまたはマイページへ
         fetch("/api/me").then(async (response) => {

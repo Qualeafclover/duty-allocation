@@ -16,6 +16,7 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
+      <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
       <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
       <div class="sidebar-bottom">
         <div class="admin-card">
@@ -73,6 +74,20 @@
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
         </div>
+      </section>
+
+      <!-- マスター管理者だけに表示する -->
+      <section class="page" id="page-admins">
+        <div class="page-heading">
+          <div><p class="eyebrow">ADMIN MANAGEMENT</p><h1>管理者の管理</h1><p class="subheading">管理者の追加、パスワードの再設定、有効/無効の切り替えを行います。</p></div>
+          <button class="primary-btn" id="addAdminBtn">＋ 管理者を追加</button>
+        </div>
+        <div class="content-card">
+          <div class="table-toolbar"><div><h2>管理者一覧</h2><p><span id="adminTableCount">0</span> 件の管理者</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="adminShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="adminSearch" type="search" placeholder="名前・IDで検索"></div></div></div>
+          <div class="table-scroll"><table><thead><tr><th>管理者</th><th>ユーザーID</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="adminTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="adminEmpty"><div>♔</div><strong>管理者が見つかりません</strong><p>検索条件を変更するか、管理者を追加してください。</p></div>
+        </div>
+        <div class="notice"><span>ⓘ</span><div><strong>管理者は削除せず、無効にします</strong><p>履歴の ID を残すため、データは削除しません。無効の管理者はログインできず、ログイン中ならその場でログアウトします。</p></div></div>
       </section>
 
       <section class="page" id="page-account">

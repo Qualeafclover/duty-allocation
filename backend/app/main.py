@@ -34,7 +34,15 @@ def check_schema(conn):
             "WHERE table_schema = current_schema() AND data_type = 'timestamp with time zone')"
         )
     ).scalar()
-    if not has_sessions or not has_columns or has_timezone_columns:
+    # users.role に 'master'（マスター管理者）を入れられるか
+    allows_master = conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM pg_constraint "
+            "WHERE conrelid = to_regclass('users') AND contype = 'c' "
+            "AND pg_get_constraintdef(oid) LIKE '%''master''%')"
+        )
+    ).scalar()
+    if not has_sessions or not has_columns or has_timezone_columns or not allows_master:
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"
@@ -78,15 +86,15 @@ def health():
 
 @app.get("/api/users")
 def list_users(session: str | None = Cookie(default=None)):
-    """管理者にはすべてのユーザーを、一般ユーザーには有効な一般ユーザーだけを返す（管理者は含めない）"""
+    """管理者とマスター管理者にはマスター管理者以外のすべてのユーザーを、一般ユーザーには有効な一般ユーザーだけを返す（管理者は含めない）"""
     user = require_user(session)
     with engine.connect() as conn:
         rows = conn.execute(
             text(
                 "SELECT id, login_id, name, role, task_points, is_active FROM users "
-                "WHERE :is_admin OR (is_active AND role = 'user') ORDER BY id"
+                "WHERE role <> 'master' AND (:is_admin OR (is_active AND role = 'user')) ORDER BY id"
             ),
-            {"is_admin": user.role == "admin"},
+            {"is_admin": user.role in ("admin", "master")},
         )
         return [dict(row._mapping) for row in rows]
 
@@ -100,9 +108,17 @@ def require_user(session):
 
 
 def require_admin(session):
+    """管理者の機能を使えるか確かめる。マスター管理者も、管理者と同じ機能を使える"""
     user = require_user(session)
-    if user.role != "admin":
+    if user.role not in ("admin", "master"):
         raise HTTPException(status_code=403, detail="管理者権限が必要です")
+    return user
+
+
+def require_master(session):
+    user = require_user(session)
+    if user.role != "master":
+        raise HTTPException(status_code=403, detail="マスター管理者の権限が必要です")
     return user
 
 
@@ -143,11 +159,16 @@ def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cook
         raise HTTPException(status_code=400, detail="自分自身の状態は変更できません")
     with engine.begin() as conn:
         row = conn.execute(
-            text("UPDATE users SET is_active = :is_active WHERE id = :id RETURNING id, login_id, name, role, task_points, is_active"),
+            text("UPDATE users SET is_active = :is_active WHERE id = :id AND role = 'user' "
+                 "RETURNING id, login_id, name, role, task_points, is_active"),
             {"id": user_id, "is_active": body.is_active},
         ).first()
         if row is None:
-            raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
+            target = conn.execute(text("SELECT role FROM users WHERE id = :id"), {"id": user_id}).first()
+            # マスター管理者がいることは、管理者には知らせない
+            if target is None or target.role == "master":
+                raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
+            raise HTTPException(status_code=403, detail="管理者の有効・無効は、マスター管理者だけが変更できます")
         if not body.is_active:
             # ログイン中なら、その場でログアウトさせる
             auth.delete_user_sessions(conn, user_id)
@@ -386,12 +407,18 @@ def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default
         raise HTTPException(status_code=404, detail="日程が見つかりません")
 
 
-@app.post("/api/login")
-def login(body: LoginRequest, response: Response):
+def start_session(body, response, master):
+    """ログインしてセッションの Cookie を渡す。マスター管理者は専用のログイン画面（master=True）からだけ、
+    管理者と一般ユーザーは通常のログイン画面からだけログインできる"""
     with engine.begin() as conn:
         user = auth.authenticate(conn, body.login_id, body.password)
         if user is None:
             raise HTTPException(status_code=401, detail="ユーザーIDまたはパスワードが違います")
+        # パスワードが合ってから確かめるので、マスター管理者の ID かどうかは本人以外には分からない
+        if master and user.role != "master":
+            raise HTTPException(status_code=403, detail="マスター管理者のアカウントではありません。通常のログイン画面からログインしてください")
+        if not master and user.role == "master":
+            raise HTTPException(status_code=403, detail="マスター管理者は、マスター管理者用のログイン画面からログインしてください")
         if not user.is_active:
             raise HTTPException(status_code=403, detail="このアカウントは無効になっています。管理者に連絡してください")
         token = auth.create_session(conn, user.id)
@@ -406,6 +433,87 @@ def login(body: LoginRequest, response: Response):
         secure=os.environ.get("COOKIE_SECURE") == "true",
     )
     return {"status": "ok"}
+
+
+@app.post("/api/login")
+def login(body: LoginRequest, response: Response):
+    return start_session(body, response, master=False)
+
+
+@app.post("/api/master/login")
+def master_login(body: LoginRequest, response: Response):
+    return start_session(body, response, master=True)
+
+
+# ===== マスター管理者による管理者の管理 =====
+# 管理者も削除せず、有効・無効を切り替える（ほかのユーザーと同じく、履歴の ID を残すため）
+
+ADMIN_COLUMNS = "id, login_id, name, is_active"
+
+
+@app.get("/api/master/admins")
+def list_admins(session: str | None = Cookie(default=None)):
+    require_master(session)
+    with engine.connect() as conn:
+        rows = conn.execute(text(f"SELECT {ADMIN_COLUMNS} FROM users WHERE role = 'admin' ORDER BY id"))
+        return [dict(row._mapping) for row in rows]
+
+
+@app.post("/api/master/admins", status_code=201)
+def create_admin(body: UserCreate, session: str | None = Cookie(default=None)):
+    require_master(session)
+    login_id, name = body.login_id.strip(), body.name.strip()
+    if not login_id or not name:
+        raise HTTPException(status_code=422, detail="ユーザーIDと名前を入力してください")
+    try:
+        with engine.begin() as conn:
+            row = conn.execute(
+                text("INSERT INTO users (login_id, name, role, password_hash) "
+                     "VALUES (:login_id, :name, 'admin', :password_hash) "
+                     f"RETURNING {ADMIN_COLUMNS}"),
+                {"login_id": login_id, "name": name, "password_hash": auth.hash_password(body.password)},
+            ).first()
+    except IntegrityError:
+        raise HTTPException(status_code=409, detail="そのユーザーIDはすでに使われています")
+    return dict(row._mapping)
+
+
+@app.patch("/api/master/admins/{admin_id}")
+def set_admin_active(admin_id: int, body: ActiveUpdate, session: str | None = Cookie(default=None)):
+    require_master(session)
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("UPDATE users SET is_active = :is_active WHERE id = :id AND role = 'admin' "
+                 f"RETURNING {ADMIN_COLUMNS}"),
+            {"id": admin_id, "is_active": body.is_active},
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="管理者が見つかりません")
+        if not body.is_active:
+            # ログイン中なら、その場でログアウトさせる
+            auth.delete_user_sessions(conn, admin_id)
+    return dict(row._mapping)
+
+
+class PasswordReset(BaseModel):
+    password: str = Field(min_length=8, max_length=200)
+
+
+@app.post("/api/master/admins/{admin_id}/password")
+def reset_admin_password(admin_id: int, body: PasswordReset, session: str | None = Cookie(default=None)):
+    """管理者がパスワードを忘れたときに、マスター管理者が新しいパスワードを設定する"""
+    require_master(session)
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("UPDATE users SET password_hash = :password_hash WHERE id = :id AND role = 'admin' "
+                 f"RETURNING {ADMIN_COLUMNS}"),
+            {"id": admin_id, "password_hash": auth.hash_password(body.password)},
+        ).first()
+        if row is None:
+            raise HTTPException(status_code=404, detail="管理者が見つかりません")
+        # 古いパスワードでログインしていた端末は、ログアウトさせる
+        auth.delete_user_sessions(conn, admin_id)
+    return dict(row._mapping)
 
 
 @app.post("/api/logout")

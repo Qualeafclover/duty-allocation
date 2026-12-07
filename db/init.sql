@@ -5,7 +5,8 @@ CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     login_id TEXT NOT NULL UNIQUE,
     name TEXT NOT NULL,
-    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('admin', 'user')),
+    -- master: 管理者を管理するマスター管理者、admin: 管理者、user: 一般ユーザー
+    role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('master', 'admin', 'user')),
     -- argon2 のハッシュ。NULL のユーザーはログインできない
     password_hash TEXT,
     task_points INTEGER NOT NULL DEFAULT 0,

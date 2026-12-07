@@ -201,7 +201,7 @@
                 return;
             }
             const me = await response.json();
-            if (me.role === "admin") {
+            if (me.role !== "user") {
                 location.replace("/admin.html");
                 return;
             }

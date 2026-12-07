@@ -2,6 +2,7 @@ const $ = (id) => document.getElementById(id);
 let me = null;
 let users = [];
 let tasks = [];
+let admins = [];  // マスター管理者のときだけ読み込む
 let modalType = null;
 let modalUser = null;  // ポイントを調整する相手
 
@@ -27,11 +28,13 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", admins: "管理者の管理", account: "アカウント設定" };
+const isMaster = () => me?.role === "master";
+
 function showPage(page) {
     document.querySelectorAll(".page").forEach((node) => node.classList.toggle("active", node.id === `page-${page}`));
     document.querySelectorAll(".nav-item").forEach((node) => node.classList.toggle("active", node.dataset.page === page));
-    const labels = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", account: "アカウント設定" };
-    $("breadcrumbCurrent").textContent = labels[page];
+    $("breadcrumbCurrent").textContent = PAGES[page];
     history.replaceState(null, "", `#${page}`);
     $("sidebar").classList.remove("open");
 }
@@ -86,8 +89,8 @@ function renderUsers() {
             adjust.addEventListener("click", () => openModal("points", user));
             actions.append(adjust);
         }
-        // 自分自身は無効にできないので、ボタンを出さない
-        if (user.id !== me.id) actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
+        // 管理者の有効・無効はマスター管理者が切り替えるので、一般ユーザーにだけボタンを出す
+        if (user.role === "user") actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
         row.append(identity, login, points, status, actions); $("userTableBody").append(row);
     }
     $("userCount").textContent = users.filter((user) => user.is_active).length;
@@ -114,9 +117,39 @@ function renderTasks() {
     $("taskCount").textContent = tasks.filter((task) => task.is_active).length;
 }
 
+// 管理者の一覧（マスター管理者の画面）
+function renderAdmins() {
+    const query = $("adminSearch").value.trim().toLocaleLowerCase();
+    const showInactive = $("adminShowInactive").checked;
+    const filtered = admins.filter((admin) =>
+        (showInactive || admin.is_active) &&
+        `${admin.name} ${admin.login_id}`.toLocaleLowerCase().includes(query));
+    $("adminTableCount").textContent = filtered.length;
+    $("adminTableBody").replaceChildren();
+    $("adminEmpty").classList.toggle("hidden", filtered.length > 0);
+    for (const admin of filtered) {
+        const row = document.createElement("tr");
+        if (!admin.is_active) row.className = "inactive";
+        const identity = document.createElement("td");
+        identity.innerHTML = `<div class="user-cell"><span class="user-avatar"></span><strong></strong></div>`;
+        identity.querySelector(".user-avatar").textContent = admin.name.slice(0, 1);
+        identity.querySelector("strong").textContent = admin.name;
+        const login = document.createElement("td"); login.textContent = admin.login_id;
+        const actions = document.createElement("td"); actions.className = "align-right";
+        const reset = document.createElement("button");
+        reset.className = "adjust-btn";
+        reset.textContent = "パスワード再設定";
+        reset.addEventListener("click", () => openModal("adminPassword", admin));
+        actions.append(reset, toggleButton(admin.is_active, () => setAdminActive(admin, !admin.is_active)));
+        row.append(identity, login, statusCell(admin.is_active), actions); $("adminTableBody").append(row);
+    }
+}
+
 async function refresh() {
-    [users, tasks] = await Promise.all([api("/api/users"), api("/api/tasks")]);
-    renderUsers(); renderTasks();
+    [users, tasks, admins] = await Promise.all([
+        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [],
+    ]);
+    renderUsers(); renderTasks(); renderAdmins();
 }
 
 function openModal(type, user = null) {
@@ -126,6 +159,8 @@ function openModal(type, user = null) {
         user: ["NEW USER", "新規ユーザー", "ユーザーを登録"],
         task: ["NEW TASK", "任務を追加", "任務を登録"],
         points: ["ADJUST POINTS", "ポイントを調整", "調整する"],
+        admin: ["NEW ADMIN", "管理者を追加", "管理者を登録"],
+        adminPassword: ["RESET PASSWORD", "パスワードを再設定", "再設定する"],
     };
     [$("modalEyebrow").textContent, $("modalTitle").textContent, $("saveModal").textContent] = labels[type];
     const fields = $("modalFields"); fields.replaceChildren();
@@ -133,6 +168,8 @@ function openModal(type, user = null) {
         user: [["name", "表示名", "text", "例: 山田 太郎"], ["login_id", "ユーザーID", "text", "ログインに使うID"], ["password", "初期パスワード", "password", "8文字以上"]],
         task: [["name", "任務名", "text", "例: 共有スペースの清掃"], ["points", "ポイント", "number", "1以上"]],
         points: [["points", "調整するポイント", "number", "例: 5（加算）、-3（減算）"], ["reason", "理由（任意）", "text", "例: 当番を代わってもらったため"]],
+        admin: [["name", "表示名", "text", "例: 山田 太郎"], ["login_id", "ユーザーID", "text", "ログインに使うID"], ["password", "初期パスワード", "password", "8文字以上"]],
+        adminPassword: [["password", "新しいパスワード", "password", "8文字以上"]],
     }[type];
     for (const [id, label, inputType, placeholder] of definitions) {
         const wrap = document.createElement("div"); wrap.className = "field";
@@ -141,7 +178,13 @@ function openModal(type, user = null) {
         if (id === "password") input.minLength = 8;
         if (id === "points") { input.min = "1"; input.step = "1"; input.value = "1"; }
         wrap.append(caption, input);
-        if (id === "password") { const note = document.createElement("small"); note.textContent = "ログイン時に使用するパスワードです。"; wrap.append(note); }
+        if (id === "password") {
+            const note = document.createElement("small");
+            note.textContent = type === "adminPassword"
+                ? `${user.name}（${user.login_id}）の新しいパスワードです。再設定すると、この管理者はすべての端末からログアウトします。`
+                : "ログイン時に使用するパスワードです。";
+            wrap.append(note);
+        }
         if (type === "points" && id === "points") {
             // 負の数で減算する。初期値は空にして、加算か減算かを毎回入力してもらう
             input.min = "-100000"; input.max = "100000"; input.value = "";
@@ -173,6 +216,15 @@ async function setUserActive(user, isActive) {
     } catch (error) { toast(error.message, true); }
 }
 
+async function setAdminActive(admin, isActive) {
+    if (!isActive && !confirm(`管理者「${admin.name}」を無効にしますか？\nこの管理者はログインできなくなります。`)) return;
+    try {
+        await api(`/api/master/admins/${admin.id}`, { method: "PATCH", body: JSON.stringify({ is_active: isActive }) });
+        await refresh();
+        toast(isActive ? "管理者を有効にしました" : "管理者を無効にしました");
+    } catch (error) { toast(error.message, true); }
+}
+
 async function setTaskActive(task, isActive) {
     if (!isActive && !confirm(`「${task.name}」を無効にしますか？`)) return;
     try {
@@ -191,19 +243,24 @@ $("userShowInactive").addEventListener("change", renderUsers);
 $("taskShowInactive").addEventListener("change", renderTasks);
 $("addUserBtn").addEventListener("click", () => openModal("user"));
 $("addTaskBtn").addEventListener("click", () => openModal("task"));
+$("adminSearch").addEventListener("input", renderAdmins);
+$("adminShowInactive").addEventListener("change", renderAdmins);
+$("addAdminBtn").addEventListener("click", () => openModal("admin"));
 $("closeModal").addEventListener("click", closeModal);
 $("cancelModal").addEventListener("click", closeModal);
 $("modalBackdrop").addEventListener("click", (event) => { if (event.target === $("modalBackdrop")) closeModal(); });
 $("modalForm").addEventListener("submit", async (event) => {
     event.preventDefault(); $("saveModal").disabled = true; $("formError").textContent = "";
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if (modalType !== "user") values.points = Number(values.points);
+    if ("points" in values) values.points = Number(values.points);
     // 理由はまだ保存しないので、サーバーには送らない（記録機能を作るときに送るようにする）
     delete values.reason;
     // 送信中に別のモーダルが開かれても変わらないよう、先に決めておく
     const [path, message] = {
         user: () => ["/api/users", "ユーザーを登録しました"],
         task: () => ["/api/tasks", "任務を登録しました"],
+        admin: () => ["/api/master/admins", "管理者を登録しました"],
+        adminPassword: () => [`/api/master/admins/${modalUser.id}/password`, `${modalUser.name} さんのパスワードを再設定しました`],
         points: () => [
             `/api/users/${modalUser.id}/points`,
             values.points > 0
@@ -238,21 +295,34 @@ $("passwordForm").addEventListener("submit", async (event) => {
         button.disabled = false;
     }
 });
-$("logoutButton").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); location.replace("/"); });
+$("logoutButton").addEventListener("click", async () => {
+    // マスター管理者は、マスター管理者用のログイン画面へ戻す
+    const loginPage = isMaster() ? "/master.html" : "/";
+    await fetch("/api/logout", { method: "POST" });
+    location.replace(loginPage);
+});
 
 async function initialize() {
     try {
         const response = await fetch("/api/me");
         if (!response.ok) { location.replace("/"); return; }
         me = await response.json();
-        if (me.role !== "admin") { location.replace("/home.html"); return; }
+        if (me.role !== "admin" && !isMaster()) { location.replace("/home.html"); return; }
+        if (isMaster()) {
+            // マスター管理者は、管理者と同じ画面に「管理者の管理」が加わる
+            document.querySelector('.nav-item[data-page="admins"]').hidden = false;
+            document.querySelector(".brand strong").textContent = "マスター管理コンソール";
+            document.querySelector(".brand small").textContent = "MASTER ADMIN PANEL";
+            document.querySelector(".admin-pill").lastChild.textContent = " マスター管理者モード";
+            document.querySelector(".breadcrumb").firstChild.textContent = "マスター管理者 ";
+        }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         await refresh();
         document.querySelector("#page-dashboard").classList.add("active");
         const initial = location.hash.slice(1);
-        if (["dashboard", "users", "tasks", "account"].includes(initial)) showPage(initial);
+        if (initial in PAGES && (initial !== "admins" || isMaster())) showPage(initial);
     } catch (error) { toast(error.message, true); }
 }
 initialize();

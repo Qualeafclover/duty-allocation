@@ -60,6 +60,13 @@ def test_authenticate_inactive_user_returns_row_marked_inactive(conn, user_id):
     assert user is not None and user.is_active is False
 
 
+def test_authenticate_returns_role(conn, user_id):
+    # ログイン処理が、マスター管理者かどうかでログインできる画面を分けるのに使う
+    assert authenticate(conn, "unit-user", PASSWORD).role == "user"
+    conn.execute(text("UPDATE users SET role = 'master' WHERE id = :id"), {"id": user_id})
+    assert authenticate(conn, "unit-user", PASSWORD).role == "master"
+
+
 def test_authenticate_user_without_password_hash(conn):
     conn.execute(text("INSERT INTO users (login_id, name) VALUES ('no-hash', 'ハッシュなし')"))
     assert authenticate(conn, "no-hash", "dummy-password") is None
