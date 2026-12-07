@@ -1,6 +1,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import Cookie, FastAPI, HTTPException, Response
 from fastapi.staticfiles import StaticFiles
@@ -277,6 +278,48 @@ def check_unavailable(body):
         raise HTTPException(status_code=422, detail="終了日時は開始日時より後にしてください")
 
 
+def format_range(start_dt, end_dt):
+    """エラーメッセージ用に "2026/12/01 09:00〜2026/12/01 23:59" の形にする。
+    画面と同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる"""
+    if end_dt.hour == 0 and end_dt.minute == 0:
+        end_dt -= timedelta(minutes=1)
+    return f"{start_dt:%Y/%m/%d %H:%M}〜{end_dt:%Y/%m/%d %H:%M}"
+
+
+def check_unavailable_rules(conn, user_id, body, editing=None):
+    """過去の日時と、ほかの日程との重なりを確かめる。editing は変更する日程の行（新規登録なら None）。
+    呼ぶ前に lock_user でユーザーの行をロックしておく"""
+    now = conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+    if editing is not None and editing.end_dt <= now:
+        raise HTTPException(status_code=400, detail="終了した日程は変更できません")
+    # すでに始まっている日程は、開始日時を変えなければ終了日時やメモを変更できる
+    keeps_start = editing is not None and body.start_dt == editing.start_dt
+    if body.start_dt < now and not keeps_start:
+        raise HTTPException(status_code=422, detail="過去の日時は登録できません。開始日時を現在より後にしてください")
+    if body.end_dt <= now:
+        raise HTTPException(status_code=422, detail="過去の日時は登録できません。終了日時を現在より後にしてください")
+    # 端がちょうど接するだけ（9:00〜12:00 と 12:00〜15:00）は重なりとみなさない
+    overlap = conn.execute(
+        text("SELECT start_dt, end_dt FROM unavailable "
+             "WHERE user_id = :user_id AND id IS DISTINCT FROM CAST(:editing_id AS INTEGER) "
+             "AND start_dt < :end_dt AND end_dt > :start_dt "
+             "ORDER BY start_dt LIMIT 1"),
+        {"user_id": user_id, "editing_id": editing.id if editing is not None else None,
+         "start_dt": body.start_dt, "end_dt": body.end_dt},
+    ).first()
+    if overlap is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=f"登録済みの日程（{format_range(overlap.start_dt, overlap.end_dt)}）と期間が重なっています",
+        )
+
+
+def lock_user(conn, user_id):
+    """同じユーザーの日程の登録・変更を 1 件ずつ処理させる。同時に送られた 2 件が、
+    どちらも重なりの確認を通って保存されてしまわないようにする"""
+    conn.execute(text("SELECT 1 FROM users WHERE id = :id FOR UPDATE"), {"id": user_id})
+
+
 @app.get("/api/me/unavailable")
 def list_unavailable(session: str | None = Cookie(default=None)):
     user = require_user(session)
@@ -294,6 +337,8 @@ def add_unavailable(body: UnavailableCreate, session: str | None = Cookie(defaul
     user = require_user(session)
     check_unavailable(body)
     with engine.begin() as conn:
+        lock_user(conn, user.id)
+        check_unavailable_rules(conn, user.id, body)
         row = conn.execute(
             text("INSERT INTO unavailable (user_id, start_dt, end_dt, details) "
                  "VALUES (:user_id, :start_dt, :end_dt, :details) "
@@ -311,15 +356,21 @@ def update_unavailable(
     user = require_user(session)
     check_unavailable(body)
     with engine.begin() as conn:
+        lock_user(conn, user.id)
+        editing = conn.execute(
+            text(f"SELECT {UNAVAILABLE_COLUMNS} FROM unavailable WHERE id = :id AND user_id = :user_id"),
+            {"id": unavailable_id, "user_id": user.id},
+        ).first()
+        if editing is None:
+            raise HTTPException(status_code=404, detail="日程が見つかりません")
+        check_unavailable_rules(conn, user.id, body, editing)
         row = conn.execute(
             text("UPDATE unavailable SET start_dt = :start_dt, end_dt = :end_dt, details = :details "
-                 "WHERE id = :id AND user_id = :user_id "
+                 "WHERE id = :id "
                  f"RETURNING {UNAVAILABLE_COLUMNS}"),
-            {"id": unavailable_id, "user_id": user.id, "start_dt": body.start_dt,
+            {"id": unavailable_id, "start_dt": body.start_dt,
              "end_dt": body.end_dt, "details": body.details.strip() or None},
         ).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="日程が見つかりません")
     return dict(row._mapping)
 
 

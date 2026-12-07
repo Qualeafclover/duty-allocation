@@ -54,13 +54,13 @@ E2E_PASSWORD = "e2e-password"
 
 @pytest.fixture
 def make_user(db):
-    """一般ユーザーをデータベースに直接作り、ユーザーIDを返す。
+    """ユーザー（role="admin" で管理者）をデータベースに直接作り、ユーザーIDを返す。
     サンプルユーザーを無効にしたりすると他のテストに影響するので、テストごとに新しく作る"""
-    def make():
+    def make(role="user"):
         login_id = f"e2e-{uuid.uuid4().hex[:8]}"
         db.execute(
-            "INSERT INTO users (login_id, name, password_hash) VALUES (%s, %s, %s)",
-            (login_id, f"E2E {login_id}", PasswordHasher().hash(E2E_PASSWORD)),
+            "INSERT INTO users (login_id, name, role, password_hash) VALUES (%s, %s, %s, %s)",
+            (login_id, f"E2E {login_id}", role, PasswordHasher().hash(E2E_PASSWORD)),
         )
         return login_id
     return make

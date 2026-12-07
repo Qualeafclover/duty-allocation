@@ -109,7 +109,7 @@
 
                 <div class="content-card user-tools">
                     <div class="table-toolbar">
-                        <div><h2>非番の日程</h2><p>非番の日時の範囲を登録できます。</p></div>
+                        <div><h2>非番の日程</h2><p>非番の日時の範囲を登録できます。過去の日時や、登録済みの日程と重なる期間は登録できません。</p></div>
                         <label class="toggle"><input type="checkbox" id="show-past"> 過去の日程も表示</label>
                     </div>
                     <form id="unavailable-form" class="user-form">
@@ -340,7 +340,9 @@
                 });
                 const actions = document.createElement("span");
                 actions.className = "unavailable-actions";
-                actions.append(edit, remove);
+                // 終わった日程は変更できない（サーバーでも断る）ので、削除だけ出す
+                if (entryEnd(entry) > now) actions.append(edit);
+                actions.append(remove);
                 item.append(label, actions);
                 list.append(item);
             }

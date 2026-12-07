@@ -16,6 +16,7 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
+      <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
       <div class="sidebar-bottom">
         <div class="admin-card">
           <div class="avatar">管</div>
@@ -71,6 +72,21 @@
           <div class="table-toolbar"><div><h2>登録済み任務</h2><p><span id="taskTableCount">0</span> 件の任務</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="taskShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="taskSearch" type="search" placeholder="任務名で検索"></div></div></div>
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-account">
+        <div class="page-heading">
+          <div><p class="eyebrow">ACCOUNT</p><h1>アカウント設定</h1><p class="subheading">ログイン中の管理者アカウントのパスワードを変更します。</p></div>
+        </div>
+        <div class="content-card user-tools">
+          <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。変更すると、ほかの端末やブラウザーからはログアウトします。</p></div></div>
+          <form id="passwordForm" class="user-form password-form">
+            <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
+            <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+            <button class="primary-btn" type="submit">パスワードを変更</button>
+          </form>
+          <p class="form-message" id="passwordMessage" role="status" aria-live="polite" hidden></p>
         </div>
       </section>
     </main>

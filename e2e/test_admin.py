@@ -387,3 +387,57 @@ def test_blank_names_are_rejected_by_the_server(driver, db):
     assert api(driver, "POST", "/api/users", {"login_id": login_id, "name": "   ", "password": PASSWORD}) == 422
     assert api(driver, "POST", "/api/tasks", {"name": "   ", "points": 1}) == 422
     assert db.execute("SELECT 1 FROM users WHERE login_id = %s", (login_id,)).fetchone() is None
+
+
+# --- 管理者のパスワード変更 ---
+# サンプルの admin のパスワードを変えると他のテストに影響するので、テストごとに管理者を作る
+
+def open_account_page(driver, make_user):
+    login_id = make_user(role="admin")
+    log_in(driver, login_id, PASSWORD)
+    wait = WebDriverWait(driver, 10)
+    wait.until(EC.url_contains("/admin.html"))
+    show_page(driver, wait, "account")
+    wait.until(EC.visibility_of_element_located((By.ID, "passwordForm")))
+    return login_id, wait
+
+
+def change_admin_password(driver, wait, current, new):
+    form = driver.find_element(By.ID, "passwordForm")
+    form.find_element(By.NAME, "current_password").send_keys(current)
+    form.find_element(By.NAME, "new_password").send_keys(new)
+    form.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    message = driver.find_element(By.ID, "passwordMessage")
+    wait.until(lambda d: message.is_displayed() and message.text.strip())
+    return message
+
+
+def test_admin_can_change_own_password(driver, make_user):
+    login_id, wait = open_account_page(driver, make_user)
+    message = change_admin_password(driver, wait, PASSWORD, "new-admin-password")
+    assert "パスワードを変更しました" in message.text
+    assert "success" in message.get_attribute("class")
+    assert driver.find_element(By.NAME, "current_password").get_attribute("value") == ""
+
+    log_out(driver, wait)
+    log_in(driver, login_id, PASSWORD)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "error"), "パスワードが違います"))
+    log_in(driver, login_id, "new-admin-password")
+    wait.until(EC.url_contains("/admin.html"))
+
+
+def test_admin_wrong_current_password_shows_error(driver, db, make_user):
+    login_id, wait = open_account_page(driver, make_user)
+    before = db.execute("SELECT password_hash FROM users WHERE login_id = %s", (login_id,)).fetchone()
+    message = change_admin_password(driver, wait, "not-my-password", "new-admin-password")
+    assert message.text == "現在のパスワードが違います"
+    assert "error" in message.get_attribute("class")
+    after = db.execute("SELECT password_hash FROM users WHERE login_id = %s", (login_id,)).fetchone()
+    assert after == before
+
+
+def test_account_page_opens_from_url(driver, make_user):
+    _, wait = open_account_page(driver, make_user)
+    driver.refresh()
+    wait.until(EC.visibility_of_element_located((By.ID, "passwordForm")))
+    assert driver.find_element(By.ID, "breadcrumbCurrent").text == "アカウント設定"

@@ -1,11 +1,13 @@
 """非番の日程の入力チェック。API を通さず、受け付ける形式とエラーを直接確かめる"""
 from datetime import datetime, timedelta
+from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy import text
 
-from app.main import UnavailableCreate, check_unavailable
+from app.main import UnavailableCreate, check_unavailable, check_unavailable_rules
 
 # 日時はタイムゾーンなしの日本時間
 START = datetime(2030, 6, 3, 9, 0)
@@ -43,3 +45,115 @@ def test_memo_up_to_500_characters():
     entry(details="あ" * 500)
     with pytest.raises(ValidationError):
         entry(details="あ" * 501)
+
+
+# --- 過去の日時・期間の重なり（データベースを使う） ---
+
+@pytest.fixture
+def user_id(conn):
+    return conn.execute(
+        text("INSERT INTO users (login_id, name) VALUES ('unit-unavailable', 'ユニット') RETURNING id")
+    ).scalar()
+
+
+@pytest.fixture
+def now(conn):
+    """データベースの現在時刻。トランザクションの中では同じ値になる"""
+    return conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+
+
+def insert(conn, user_id, start, end):
+    row = conn.execute(
+        text("INSERT INTO unavailable (user_id, start_dt, end_dt) VALUES (:user_id, :start, :end) "
+             "RETURNING id, start_dt, end_dt"),
+        {"user_id": user_id, "start": start, "end": end},
+    ).first()
+    return SimpleNamespace(**row._mapping)
+
+
+def rejected(conn, user_id, body, editing=None):
+    with pytest.raises(HTTPException) as error:
+        check_unavailable_rules(conn, user_id, body, editing)
+    return error.value
+
+
+def test_future_entry_passes(conn, user_id, now):
+    check_unavailable_rules(conn, user_id, entry(now + timedelta(days=1), now + timedelta(days=2)))
+
+
+@pytest.mark.parametrize("start_offset", [timedelta(minutes=-1), timedelta(days=-3)])
+def test_past_start_is_rejected(conn, user_id, now, start_offset):
+    error = rejected(conn, user_id, entry(now + start_offset, now + timedelta(days=1)))
+    assert error.status_code == 422
+    assert "過去の日時は登録できません" in error.detail
+
+
+def test_overlapping_entry_is_rejected(conn, user_id, now):
+    day = now + timedelta(days=1)
+    insert(conn, user_id, day, day + timedelta(hours=3))
+    error = rejected(conn, user_id, entry(day + timedelta(hours=2), day + timedelta(hours=5)))
+    assert error.status_code == 409
+    assert "期間が重なっています" in error.detail
+    assert f"{day:%Y/%m/%d %H:%M}" in error.detail
+
+
+def test_entry_inside_or_around_another_is_rejected(conn, user_id, now):
+    day = now + timedelta(days=1)
+    insert(conn, user_id, day + timedelta(hours=2), day + timedelta(hours=4))
+    rejected(conn, user_id, entry(day + timedelta(hours=3), day + timedelta(hours=3, minutes=30)))
+    rejected(conn, user_id, entry(day, day + timedelta(hours=6)))
+
+
+def test_touching_entries_do_not_overlap(conn, user_id, now):
+    # 9:00〜12:00 と 12:00〜15:00 のように、端が接するだけなら登録できる
+    day = now + timedelta(days=1)
+    insert(conn, user_id, day, day + timedelta(hours=3))
+    check_unavailable_rules(conn, user_id, entry(day + timedelta(hours=3), day + timedelta(hours=6)))
+    check_unavailable_rules(conn, user_id, entry(day - timedelta(hours=3), day))
+
+
+def test_other_users_entries_do_not_count(conn, user_id, now):
+    other = conn.execute(
+        text("INSERT INTO users (login_id, name) VALUES ('unit-other', 'ほか') RETURNING id")
+    ).scalar()
+    day = now + timedelta(days=1)
+    insert(conn, other, day, day + timedelta(hours=3))
+    check_unavailable_rules(conn, user_id, entry(day, day + timedelta(hours=3)))
+
+
+def test_editing_does_not_overlap_with_itself(conn, user_id, now):
+    day = now + timedelta(days=1)
+    editing = insert(conn, user_id, day, day + timedelta(hours=3))
+    check_unavailable_rules(conn, user_id, entry(day + timedelta(hours=1), day + timedelta(hours=4)), editing)
+
+
+def test_editing_into_another_entry_is_rejected(conn, user_id, now):
+    day = now + timedelta(days=1)
+    editing = insert(conn, user_id, day, day + timedelta(hours=3))
+    insert(conn, user_id, day + timedelta(hours=5), day + timedelta(hours=8))
+    error = rejected(conn, user_id, entry(day, day + timedelta(hours=6)), editing)
+    assert error.status_code == 409
+
+
+def test_started_entry_can_change_end_if_start_is_kept(conn, user_id, now):
+    editing = insert(conn, user_id, now - timedelta(hours=1), now + timedelta(hours=1))
+    check_unavailable_rules(conn, user_id, entry(editing.start_dt, now + timedelta(hours=5)), editing)
+
+
+def test_started_entry_cannot_move_start_into_the_past(conn, user_id, now):
+    editing = insert(conn, user_id, now - timedelta(hours=1), now + timedelta(hours=1))
+    error = rejected(conn, user_id, entry(now - timedelta(hours=2), now + timedelta(hours=1)), editing)
+    assert "開始日時を現在より後" in error.detail
+
+
+def test_started_entry_cannot_end_in_the_past(conn, user_id, now):
+    editing = insert(conn, user_id, now - timedelta(hours=2), now + timedelta(hours=1))
+    error = rejected(conn, user_id, entry(editing.start_dt, now - timedelta(hours=1)), editing)
+    assert "終了日時を現在より後" in error.detail
+
+
+def test_finished_entry_cannot_be_edited(conn, user_id, now):
+    editing = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
+    error = rejected(conn, user_id, entry(now + timedelta(days=1), now + timedelta(days=2)), editing)
+    assert error.status_code == 400
+    assert "終了した日程は変更できません" in error.detail

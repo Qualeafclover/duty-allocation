@@ -30,7 +30,7 @@ function toast(message, isError = false) {
 function showPage(page) {
     document.querySelectorAll(".page").forEach((node) => node.classList.toggle("active", node.id === `page-${page}`));
     document.querySelectorAll(".nav-item").forEach((node) => node.classList.toggle("active", node.dataset.page === page));
-    const labels = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理" };
+    const labels = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", account: "アカウント設定" };
     $("breadcrumbCurrent").textContent = labels[page];
     history.replaceState(null, "", `#${page}`);
     $("sidebar").classList.remove("open");
@@ -217,6 +217,27 @@ $("modalForm").addEventListener("submit", async (event) => {
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }
 });
+$("passwordForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    // event.currentTarget は最初の await のあと null になるので、先に変数へ入れておく
+    const form = event.currentTarget;
+    const button = form.querySelector("button[type=submit]");
+    const message = $("passwordMessage");
+    message.hidden = true;
+    button.disabled = true;
+    try {
+        await api("/api/me/password", { method: "POST", body: JSON.stringify(Object.fromEntries(new FormData(form))) });
+        form.reset();
+        message.textContent = "✓ パスワードを変更しました。ほかの端末やブラウザーからはログアウトしました。次回のログインから新しいパスワードをお使いください。";
+        message.classList.remove("error"); message.classList.add("success");
+    } catch (error) {
+        message.textContent = error.message;
+        message.classList.remove("success"); message.classList.add("error");
+    } finally {
+        message.hidden = false;
+        button.disabled = false;
+    }
+});
 $("logoutButton").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); location.replace("/"); });
 
 async function initialize() {
@@ -231,7 +252,7 @@ async function initialize() {
         await refresh();
         document.querySelector("#page-dashboard").classList.add("active");
         const initial = location.hash.slice(1);
-        if (["dashboard", "users", "tasks"].includes(initial)) showPage(initial);
+        if (["dashboard", "users", "tasks", "account"].includes(initial)) showPage(initial);
     } catch (error) { toast(error.message, true); }
 }
 initialize();

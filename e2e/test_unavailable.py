@@ -256,6 +256,58 @@ def test_server_validation_error_is_readable(driver, db, make_user):
     assert entries_in_db(db, login_id) == []
 
 
+# --- 過去の日時・期間の重なり ---
+
+def test_past_date_is_rejected(driver, db, make_user):
+    login_id, wait = open_page(driver, make_user)
+    yesterday = now_in_db(db).date() - timedelta(days=1)
+    set_field(driver, "start_date", yesterday.isoformat())
+    message = submit(driver, wait)
+    assert "過去の日時は登録できません" in message.text
+    assert "error" in message.get_attribute("class")
+    assert entries_in_db(db, login_id) == []
+
+
+def test_overlapping_entry_is_rejected(driver, db, make_user):
+    login_id, wait = open_page(driver, make_user)
+    day = a_day_next_month()
+    insert_entry(db, login_id, local(day, 9), local(day, 12))
+    set_field(driver, "start_date", day.isoformat())
+    set_field(driver, "start_time", "11:00")
+    set_field(driver, "end_time", "15:00")
+    message = submit(driver, wait)
+    assert "期間が重なっています" in message.text
+    assert "error" in message.get_attribute("class")
+    assert len(entries_in_db(db, login_id)) == 1
+
+
+def test_editing_into_another_entry_is_rejected(driver, db, make_user):
+    login_id, wait = open_page(driver, make_user)
+    day = a_day_next_month()
+    insert_entry(db, login_id, local(day, 9), local(day, 12), "朝")
+    insert_entry(db, login_id, local(day, 13), local(day, 15), "昼")
+    driver.refresh()
+    wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="calendar"]'))).click()
+    wait_for_list(wait, driver, 2)
+
+    driver.find_element(By.XPATH, "//ul[@id='unavailable-list']/li[1]//button[text()='編集']").click()
+    set_field(driver, "end_time", "14:00")
+    assert "期間が重なっています" in submit(driver, wait).text
+    assert entries_in_db(db, login_id)[0]["end_dt"] == local(day, 12)
+
+
+def test_finished_entry_has_no_edit_button(driver, db, make_user):
+    login_id, wait = open_page(driver, make_user)
+    now = now_in_db(db)
+    insert_entry(db, login_id, now - timedelta(days=2), now - timedelta(days=1), "終わった日程")
+    driver.refresh()
+    wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="calendar"]'))).click()
+    driver.find_element(By.ID, "show-past").click()
+    wait_for_list(wait, driver, 1)
+    buttons = [b.text for b in driver.find_elements(By.CSS_SELECTOR, "#unavailable-list button")]
+    assert buttons == ["削除"]
+
+
 # --- 公開メモ ---
 
 def test_memo_is_limited_to_500_characters(driver, make_user):
