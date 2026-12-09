@@ -19,11 +19,14 @@ logger = logging.getLogger("uvicorn.error")
 
 def check_schema(conn):
     """古い init.sql で作られたデータベースなら、分かりやすいメッセージで止める"""
-    has_sessions = conn.execute(text("SELECT to_regclass('sessions') IS NOT NULL")).scalar()
+    has_tables = conn.execute(
+        text("SELECT to_regclass('sessions') IS NOT NULL AND to_regclass('app_settings') IS NOT NULL")
+    ).scalar()
     has_columns = conn.execute(
         text(
-            "SELECT count(*) = 3 FROM information_schema.columns "
-            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active')) "
+            "SELECT count(*) = 5 FROM information_schema.columns "
+            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt')) "
+            "   OR (table_name = 'sessions' AND column_name = 'previous_login_dt') "
             "   OR (table_name = 'task_type' AND column_name = 'is_active')"
         )
     ).scalar()
@@ -42,7 +45,7 @@ def check_schema(conn):
             "AND pg_get_constraintdef(oid) LIKE '%''master''%')"
         )
     ).scalar()
-    if not has_sessions or not has_columns or has_timezone_columns or not allows_master:
+    if not has_tables or not has_columns or has_timezone_columns or not allows_master:
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"
@@ -154,7 +157,7 @@ class ActiveUpdate(BaseModel):
 @app.patch("/api/users/{user_id}")
 def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cookie(default=None)):
     admin = require_admin(session)
-    # 自分を無効にすると、ログインできる管理者がいなくなる場合がある
+    # 自分自身は無効にできない（画面にもボタンを出していない）
     if user_id == admin.id:
         raise HTTPException(status_code=400, detail="自分自身の状態は変更できません")
     with engine.begin() as conn:
@@ -165,7 +168,7 @@ def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cook
         ).first()
         if row is None:
             target = conn.execute(text("SELECT role FROM users WHERE id = :id"), {"id": user_id}).first()
-            # マスター管理者がいることは、管理者には知らせない
+            # マスター管理者はユーザー一覧に出さないので、存在しないユーザーと同じ 404 にする
             if target is None or target.role == "master":
                 raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
             raise HTTPException(status_code=403, detail="管理者の有効・無効は、マスター管理者だけが変更できます")
@@ -300,7 +303,7 @@ def check_unavailable(body):
 
 
 def format_range(start_dt, end_dt):
-    """エラーメッセージ用に "2026/12/01 09:00〜2026/12/01 23:59" の形にする。
+    """エラーメッセージ用に "2026/12/01 09:00〜2026/12/01 23:59" の形にする（画面の日時と同じ形）。
     画面と同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる"""
     if end_dt.hour == 0 and end_dt.minute == 0:
         end_dt -= timedelta(minutes=1)
@@ -309,16 +312,36 @@ def format_range(start_dt, end_dt):
 
 def check_unavailable_rules(conn, user_id, body, editing=None):
     """過去の日時と、ほかの日程との重なりを確かめる。editing は変更する日程の行（新規登録なら None）。
-    呼ぶ前に lock_user でユーザーの行をロックしておく"""
-    now = conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
-    if editing is not None and editing.end_dt <= now:
-        raise HTTPException(status_code=400, detail="終了した日程は変更できません")
-    # すでに始まっている日程は、開始日時を変えなければ終了日時やメモを変更できる
-    keeps_start = editing is not None and body.start_dt == editing.start_dt
-    if body.start_dt < now and not keeps_start:
+    どちらの確認も、管理者の「詳細設定」でオフにできる。呼ぶ前に lock_user でユーザーの行をロックしておく"""
+    settings = get_settings(conn)
+    if settings.reject_past_unavailable:
+        check_not_past(conn, body, editing)
+    if settings.reject_overlapping_unavailable:
+        check_no_overlap(conn, user_id, body, editing)
+
+
+def touches_past(conn, entry):
+    """開始日時が現在より前なら、一部でも過去にかかっている（終わった日程も、始まっている日程も含む）"""
+    return entry.start_dt < conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+
+
+def check_not_past(conn, body, editing):
+    """一部でも過去にかかる日程は、登録も変更もできない。
+    過去にかかるように変更することも、過去にかかっている日程を変更して過去から外すこともできない"""
+    if editing is not None and touches_past(conn, editing):
+        raise HTTPException(status_code=400, detail="すでに始まっている日程は変更できません")
+    # 開始日時が現在より後なら、終了日時も現在より後（終了日時は開始日時より後なので）
+    if touches_past(conn, body):
         raise HTTPException(status_code=422, detail="過去の日時は登録できません。開始日時を現在より後にしてください")
-    if body.end_dt <= now:
-        raise HTTPException(status_code=422, detail="過去の日時は登録できません。終了日時を現在より後にしてください")
+
+
+def check_can_delete(conn, entry):
+    """過去の日時を断る設定のときは、一部でも過去にかかっている日程は削除できない"""
+    if get_settings(conn).reject_past_unavailable and touches_past(conn, entry):
+        raise HTTPException(status_code=400, detail="すでに始まっている日程は削除できません")
+
+
+def check_no_overlap(conn, user_id, body, editing):
     # 端がちょうど接するだけ（9:00〜12:00 と 12:00〜15:00）は重なりとみなさない
     overlap = conn.execute(
         text("SELECT start_dt, end_dt FROM unavailable "
@@ -399,26 +422,58 @@ def update_unavailable(
 def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default=None)):
     user = require_user(session)
     with engine.begin() as conn:
-        result = conn.execute(
-            text("DELETE FROM unavailable WHERE id = :id AND user_id = :user_id"),
+        entry = conn.execute(
+            text("SELECT start_dt FROM unavailable WHERE id = :id AND user_id = :user_id FOR UPDATE"),
             {"id": unavailable_id, "user_id": user.id},
-        )
-    if result.rowcount == 0:
-        raise HTTPException(status_code=404, detail="日程が見つかりません")
+        ).first()
+        if entry is None:
+            raise HTTPException(status_code=404, detail="日程が見つかりません")
+        check_can_delete(conn, entry)
+        conn.execute(text("DELETE FROM unavailable WHERE id = :id"), {"id": unavailable_id})
 
 
-def start_session(body, response, master):
-    """ログインしてセッションの Cookie を渡す。マスター管理者は専用のログイン画面（master=True）からだけ、
-    管理者と一般ユーザーは通常のログイン画面からだけログインできる"""
+# ===== 詳細設定 =====
+
+SETTINGS_COLUMNS = "reject_past_unavailable, reject_overlapping_unavailable"
+
+
+def get_settings(conn):
+    return conn.execute(text(f"SELECT {SETTINGS_COLUMNS} FROM app_settings WHERE id = 1")).one()
+
+
+class SettingsUpdate(BaseModel):
+    reject_past_unavailable: bool
+    reject_overlapping_unavailable: bool
+
+
+@app.get("/api/settings")
+def read_settings(session: str | None = Cookie(default=None)):
+    """一般ユーザーも、画面にルールを表示するために読む"""
+    require_user(session)
+    with engine.connect() as conn:
+        return dict(get_settings(conn)._mapping)
+
+
+@app.put("/api/settings")
+def update_settings(body: SettingsUpdate, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.begin() as conn:
+        row = conn.execute(
+            text("UPDATE app_settings SET reject_past_unavailable = :reject_past_unavailable, "
+                 "reject_overlapping_unavailable = :reject_overlapping_unavailable "
+                 f"WHERE id = 1 RETURNING {SETTINGS_COLUMNS}"),
+            body.model_dump(),
+        ).one()
+    return dict(row._mapping)
+
+
+@app.post("/api/login")
+def login(body: LoginRequest, response: Response):
+    """一般ユーザー、管理者、マスター管理者のどれも、同じログイン画面からログインする"""
     with engine.begin() as conn:
         user = auth.authenticate(conn, body.login_id, body.password)
         if user is None:
             raise HTTPException(status_code=401, detail="ユーザーIDまたはパスワードが違います")
-        # パスワードが合ってから確かめるので、マスター管理者の ID かどうかは本人以外には分からない
-        if master and user.role != "master":
-            raise HTTPException(status_code=403, detail="マスター管理者のアカウントではありません。通常のログイン画面からログインしてください")
-        if not master and user.role == "master":
-            raise HTTPException(status_code=403, detail="マスター管理者は、マスター管理者用のログイン画面からログインしてください")
         if not user.is_active:
             raise HTTPException(status_code=403, detail="このアカウントは無効になっています。管理者に連絡してください")
         token = auth.create_session(conn, user.id)
@@ -433,16 +488,6 @@ def start_session(body, response, master):
         secure=os.environ.get("COOKIE_SECURE") == "true",
     )
     return {"status": "ok"}
-
-
-@app.post("/api/login")
-def login(body: LoginRequest, response: Response):
-    return start_session(body, response, master=False)
-
-
-@app.post("/api/master/login")
-def master_login(body: LoginRequest, response: Response):
-    return start_session(body, response, master=True)
 
 
 # ===== マスター管理者による管理者の管理 =====

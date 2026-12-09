@@ -3,6 +3,7 @@ let me = null;
 let users = [];
 let tasks = [];
 let admins = [];  // マスター管理者のときだけ読み込む
+let savedSettings = {};  // 保存されている詳細設定（読み込み時と保存後に更新する）
 let modalType = null;
 let modalUser = null;  // ポイントを調整する相手
 
@@ -28,7 +29,15 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", admins: "管理者の管理", account: "アカウント設定" };
+// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/01 09:00" の形にする。
+// ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
+function formatDateTime(value) {
+    return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
+        timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
+    });
+}
+
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 function showPage(page) {
@@ -61,8 +70,11 @@ function toggleButton(isActive, onClick) {
 function renderUsers() {
     const query = $("userSearch").value.trim().toLocaleLowerCase();
     const showInactive = $("userShowInactive").checked;
+    // 管理者は、ふだんはほかの管理者を見る必要がないので、「管理者も表示」をオンにしたときだけ表示する
+    const showAdmins = $("userShowAdmins").checked;
     const filtered = users.filter((user) =>
         (showInactive || user.is_active) &&
+        (showAdmins || user.role === "user") &&
         `${user.name} ${user.login_id}`.toLocaleLowerCase().includes(query));
     $("userTableCount").textContent = filtered.length;
     $("userTableBody").replaceChildren();
@@ -93,7 +105,9 @@ function renderUsers() {
         if (user.role === "user") actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
         row.append(identity, login, points, status, actions); $("userTableBody").append(row);
     }
-    $("userCount").textContent = users.filter((user) => user.is_active).length;
+    // ダッシュボードの数。一般ユーザーと管理者を分けて数える（/api/users にマスター管理者は入っていない）
+    $("userCount").textContent = users.filter((user) => user.is_active && user.role === "user").length;
+    $("adminCount").textContent = users.filter((user) => user.is_active && user.role === "admin").length;
 }
 
 function renderTasks() {
@@ -143,6 +157,29 @@ function renderAdmins() {
         actions.append(reset, toggleButton(admin.is_active, () => setAdminActive(admin, !admin.is_active)));
         row.append(identity, login, statusCell(admin.is_active), actions); $("adminTableBody").append(row);
     }
+}
+
+const settingInputs = () => [...$("settingsForm").querySelectorAll("input[type=checkbox]")];
+
+// 詳細設定のチェックボックスに、保存されている値を入れる。
+// 読み込み時と保存後だけ呼ぶ（refresh で呼ぶと、保存していない変更が消えてしまうため）
+function renderSettings(settings) {
+    savedSettings = settings;
+    for (const input of settingInputs()) {
+        if (input.name in settings) input.checked = settings[input.name];
+    }
+    markUnsavedSettings();
+}
+
+// 保存していない変更がある項目に赤い線を付け、変更があるときだけ「設定を保存」を表示する
+function markUnsavedSettings() {
+    let changed = false;
+    for (const input of settingInputs()) {
+        const unsaved = input.checked !== savedSettings[input.name];
+        input.closest(".setting-row").classList.toggle("unsaved", unsaved);
+        if (unsaved) changed = true;
+    }
+    $("settingsActions").hidden = !changed;
 }
 
 async function refresh() {
@@ -240,6 +277,7 @@ $("mobileMenu").addEventListener("click", () => $("sidebar").classList.toggle("o
 $("userSearch").addEventListener("input", renderUsers);
 $("taskSearch").addEventListener("input", renderTasks);
 $("userShowInactive").addEventListener("change", renderUsers);
+$("userShowAdmins").addEventListener("change", renderUsers);
 $("taskShowInactive").addEventListener("change", renderTasks);
 $("addUserBtn").addEventListener("click", () => openModal("user"));
 $("addTaskBtn").addEventListener("click", () => openModal("task"));
@@ -274,6 +312,31 @@ $("modalForm").addEventListener("submit", async (event) => {
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }
 });
+$("settingsForm").addEventListener("change", () => {
+    $("settingsMessage").hidden = true;
+    markUnsavedSettings();
+});
+$("settingsForm").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const message = $("settingsMessage");
+    message.hidden = true;
+    $("saveSettings").disabled = true;
+    // チェックボックスは、オフだと FormData に入らないので、1 つずつ読む
+    const values = Object.fromEntries(
+        [...form.querySelectorAll("input[type=checkbox]")].map((input) => [input.name, input.checked]));
+    try {
+        renderSettings(await api("/api/settings", { method: "PUT", body: JSON.stringify(values) }));
+        message.textContent = "✓ 設定を保存しました。";
+        message.classList.remove("error"); message.classList.add("success");
+    } catch (error) {
+        message.textContent = error.message;
+        message.classList.remove("success"); message.classList.add("error");
+    } finally {
+        message.hidden = false;
+        $("saveSettings").disabled = false;
+    }
+});
 $("passwordForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     // event.currentTarget は最初の await のあと null になるので、先に変数へ入れておく
@@ -295,12 +358,7 @@ $("passwordForm").addEventListener("submit", async (event) => {
         button.disabled = false;
     }
 });
-$("logoutButton").addEventListener("click", async () => {
-    // マスター管理者は、マスター管理者用のログイン画面へ戻す
-    const loginPage = isMaster() ? "/master.html" : "/";
-    await fetch("/api/logout", { method: "POST" });
-    location.replace(loginPage);
-});
+$("logoutButton").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); location.replace("/"); });
 
 async function initialize() {
     try {
@@ -318,8 +376,10 @@ async function initialize() {
         }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
+        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(me.previous_login_dt) : "初めてのログインです";
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
-        await refresh();
+        const [settings] = await Promise.all([api("/api/settings"), refresh()]);
+        renderSettings(settings);
         document.querySelector("#page-dashboard").classList.add("active");
         const initial = location.hash.slice(1);
         if (initial in PAGES && (initial !== "admins" || isMaster())) showPage(initial);
