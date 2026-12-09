@@ -15,7 +15,7 @@ from test_login import log_in
 
 @pytest.fixture(autouse=True)
 def rules_on(rules):
-    """このファイルのテストは、非番日程のルールがどちらもオンの状態で確かめる（終わったら元に戻る）"""
+    """このファイルのテストは、非番日時登録のルールがどちらもオンの状態で確かめる（終わったら元に戻る）"""
 
 
 def a_day_next_month():

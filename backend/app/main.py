@@ -24,8 +24,9 @@ def check_schema(conn):
     ).scalar()
     has_columns = conn.execute(
         text(
-            "SELECT count(*) = 3 FROM information_schema.columns "
-            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active')) "
+            "SELECT count(*) = 5 FROM information_schema.columns "
+            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt')) "
+            "   OR (table_name = 'sessions' AND column_name = 'previous_login_dt') "
             "   OR (table_name = 'task_type' AND column_name = 'is_active')"
         )
     ).scalar()
@@ -466,18 +467,13 @@ def update_settings(body: SettingsUpdate, session: str | None = Cookie(default=N
     return dict(row._mapping)
 
 
-def start_session(body, response, master):
-    """ログインしてセッションの Cookie を渡す。マスター管理者は専用のログイン画面（master=True）からだけ、
-    管理者と一般ユーザーは通常のログイン画面からだけログインできる"""
+@app.post("/api/login")
+def login(body: LoginRequest, response: Response):
+    """一般ユーザー、管理者、マスター管理者のどれも、同じログイン画面からログインする"""
     with engine.begin() as conn:
         user = auth.authenticate(conn, body.login_id, body.password)
         if user is None:
             raise HTTPException(status_code=401, detail="ユーザーIDまたはパスワードが違います")
-        # パスワードが合ってから確かめるので、マスター管理者の ID かどうかは本人以外には分からない
-        if master and user.role != "master":
-            raise HTTPException(status_code=403, detail="マスター管理者のアカウントではありません。通常のログイン画面からログインしてください")
-        if not master and user.role == "master":
-            raise HTTPException(status_code=403, detail="マスター管理者は、マスター管理者用のログイン画面からログインしてください")
         if not user.is_active:
             raise HTTPException(status_code=403, detail="このアカウントは無効になっています。管理者に連絡してください")
         token = auth.create_session(conn, user.id)
@@ -492,16 +488,6 @@ def start_session(body, response, master):
         secure=os.environ.get("COOKIE_SECURE") == "true",
     )
     return {"status": "ok"}
-
-
-@app.post("/api/login")
-def login(body: LoginRequest, response: Response):
-    return start_session(body, response, master=False)
-
-
-@app.post("/api/master/login")
-def master_login(body: LoginRequest, response: Response):
-    return start_session(body, response, master=True)
 
 
 # ===== マスター管理者による管理者の管理 =====

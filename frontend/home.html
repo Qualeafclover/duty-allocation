@@ -19,6 +19,7 @@
             <div class="nav-label">メニュー</div>
             <a class="nav-item active" href="#home" data-page="home"><span class="nav-icon">⌂</span>マイページ</a>
             <a class="nav-item" href="#calendar" data-page="calendar"><span class="nav-icon">▦</span>非番日時登録</a>
+            <a class="nav-item" href="#account" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</a>
 
             <div class="sidebar-bottom">
                 <div class="profile-card">
@@ -48,7 +49,7 @@
                     </div>
                 </div>
 
-                <div class="stats-grid">
+                <div class="stats-grid two-columns">
                     <article class="stat-card">
                         <div class="stat-top"><span>あなたのポイント</span><span class="stat-icon blue">★</span></div>
                         <strong id="points"></strong>
@@ -64,6 +65,11 @@
                         <strong class="stat-text" id="expires-dt"></strong>
                         <small>ログイン日時: <span id="login-dt"></span></small>
                     </article>
+                    <article class="stat-card">
+                        <div class="stat-top"><span>前回のログイン</span><span class="stat-icon blue">⟲</span></div>
+                        <strong class="stat-text" id="previous-login-dt"></strong>
+                        <small>心当たりがないときは、パスワードを変更してください</small>
+                    </article>
                 </div>
 
                 <div class="content-card">
@@ -74,16 +80,6 @@
                         </div>
                     </div>
                     <ul class="member-list" id="users"></ul>
-                </div>
-
-                <div class="content-card user-tools">
-                    <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。</p></div></div>
-                    <form id="password-form" class="user-form password-form">
-                        <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
-                        <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
-                        <button class="primary-btn" type="submit">パスワードを変更</button>
-                    </form>
-                    <p class="form-message" id="password-message" role="status" aria-live="polite" hidden></p>
                 </div>
             </section>
 
@@ -130,6 +126,26 @@
                     <ul id="unavailable-list" class="unavailable-list"></ul>
                 </div>
 
+            </section>
+
+            <section class="page" id="page-account">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">ACCOUNT</p>
+                        <h1>アカウント設定</h1>
+                        <p class="subheading">あなたのアカウントのパスワードを変更します。</p>
+                    </div>
+                </div>
+
+                <div class="content-card">
+                    <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。変更すると、ほかの端末やブラウザーからはログアウトします。</p></div></div>
+                    <form id="password-form" class="user-form password-form">
+                        <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
+                        <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+                        <button class="primary-btn" type="submit">パスワードを変更</button>
+                    </form>
+                    <p class="form-message" id="password-message" role="status" aria-live="polite" hidden></p>
+                </div>
             </section>
         </main>
     </div>
@@ -215,6 +231,8 @@
             document.getElementById("login-id").textContent = me.login_id;
             document.getElementById("login-dt").textContent = formatDateTime(parseDateTime(me.login_dt));
             document.getElementById("expires-dt").textContent = formatDateTime(parseDateTime(me.expires_dt));
+            document.getElementById("previous-login-dt").textContent =
+                me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
             document.getElementById("points").textContent = `${me.task_points} pt`;
 
             const users = await fetch("/api/users").then((r) => r.json());
@@ -247,14 +265,17 @@
             element.hidden = false;
         }
 
+        // サイドバーのメニューと、上部のパンくずに出す名前
+        const PAGES = { home: "マイページ", calendar: "非番日時登録", account: "アカウント設定" };
+
         function showPage(pageName) {
-            const calendar = pageName === "calendar";
-            document.getElementById("page-home").classList.toggle("active", !calendar);
-            document.getElementById("page-calendar").classList.toggle("active", calendar);
+            document.querySelectorAll(".page").forEach((page) => {
+                page.classList.toggle("active", page.id === `page-${pageName}`);
+            });
             document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
                 link.classList.toggle("active", link.dataset.page === pageName);
             });
-            document.querySelector(".breadcrumb strong").textContent = calendar ? "非番日時登録" : "マイページ";
+            document.querySelector(".breadcrumb strong").textContent = PAGES[pageName];
             document.getElementById("sidebar").classList.remove("open");
         }
 

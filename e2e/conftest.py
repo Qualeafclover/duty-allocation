@@ -54,7 +54,7 @@ E2E_PASSWORD = "e2e-password"
 
 @pytest.fixture
 def rules(db):
-    """非番日程のルール（管理者の「詳細設定」）をテスト用に変える。設定はシステム全体で 1 つなので、
+    """非番日時登録のルール（管理者の「詳細設定」）をテスト用に変える。設定はシステム全体で 1 つなので、
     最初はどちらもオンにして、終わったら（失敗しても）テストの前の値に戻す"""
     before = db.execute(
         "SELECT reject_past_unavailable, reject_overlapping_unavailable FROM app_settings"

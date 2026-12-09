@@ -9,7 +9,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 from conftest import E2E_PASSWORD
 from test_access import api
 from test_admin import add_task, show_page, unique
-from test_login import BASE_URL, log_in
+from test_login import log_in
 from test_unavailable import (
     a_day_next_month, entries_in_db, insert_entry, local, now_in_db, open_page, set_field,
     submit, wait_for_list,
@@ -112,11 +112,7 @@ def test_unsaved_changes_survive_other_actions(driver, db, make_user, rules):
 
 
 def test_master_can_change_settings(driver, db, make_user, rules):
-    driver.get(f"{BASE_URL}/master.html")
-    login_id = make_user(role="master")
-    driver.find_element(By.ID, "login-id").send_keys(login_id)
-    driver.find_element(By.ID, "password").send_keys(E2E_PASSWORD)
-    driver.find_element(By.ID, "login-button").click()
+    log_in(driver, make_user(role="master"), E2E_PASSWORD)
     wait = WebDriverWait(driver, 10)
     wait.until(EC.url_contains("/admin.html"))
     wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="settings"]'))).click()

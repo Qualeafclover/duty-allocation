@@ -948,17 +948,6 @@ tr.inactive .user-avatar {
     font-size: 12px;
 }
 
-/* 通常のログイン画面とマスター管理者のログイン画面を行き来するリンク */
-.auth-switch {
-    margin: 18px 0 0;
-    font-size: 12px;
-    text-align: center;
-}
-
-.auth-switch a {
-    color: var(--muted);
-}
-
 /* 横幅いっぱいのボタン */
 .block-btn {
     width: 100%;

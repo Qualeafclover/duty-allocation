@@ -29,6 +29,14 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
+// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/1 09:00" の形にする。
+// ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
+function formatDateTime(value) {
+    return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
+        timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+    });
+}
+
 const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
@@ -62,8 +70,11 @@ function toggleButton(isActive, onClick) {
 function renderUsers() {
     const query = $("userSearch").value.trim().toLocaleLowerCase();
     const showInactive = $("userShowInactive").checked;
+    // 管理者は、ふだんはほかの管理者を見る必要がないので、「管理者も表示」をオンにしたときだけ表示する
+    const showAdmins = $("userShowAdmins").checked;
     const filtered = users.filter((user) =>
         (showInactive || user.is_active) &&
+        (showAdmins || user.role === "user") &&
         `${user.name} ${user.login_id}`.toLocaleLowerCase().includes(query));
     $("userTableCount").textContent = filtered.length;
     $("userTableBody").replaceChildren();
@@ -264,6 +275,7 @@ $("mobileMenu").addEventListener("click", () => $("sidebar").classList.toggle("o
 $("userSearch").addEventListener("input", renderUsers);
 $("taskSearch").addEventListener("input", renderTasks);
 $("userShowInactive").addEventListener("change", renderUsers);
+$("userShowAdmins").addEventListener("change", renderUsers);
 $("taskShowInactive").addEventListener("change", renderTasks);
 $("addUserBtn").addEventListener("click", () => openModal("user"));
 $("addTaskBtn").addEventListener("click", () => openModal("task"));
@@ -344,12 +356,7 @@ $("passwordForm").addEventListener("submit", async (event) => {
         button.disabled = false;
     }
 });
-$("logoutButton").addEventListener("click", async () => {
-    // マスター管理者は、マスター管理者用のログイン画面へ戻す
-    const loginPage = isMaster() ? "/master.html" : "/";
-    await fetch("/api/logout", { method: "POST" });
-    location.replace(loginPage);
-});
+$("logoutButton").addEventListener("click", async () => { await fetch("/api/logout", { method: "POST" }); location.replace("/"); });
 
 async function initialize() {
     try {
@@ -367,6 +374,7 @@ async function initialize() {
         }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
+        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(me.previous_login_dt) : "初めてのログインです";
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);

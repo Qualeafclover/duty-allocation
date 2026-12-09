@@ -3,6 +3,7 @@
 import hashlib
 import uuid
 
+import pytest
 from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
@@ -15,16 +16,9 @@ from test_login import BASE_URL, log_in
 NEW_PASSWORD = "new-e2e-password"
 
 
-def log_in_master(driver, login_id, password):
-    driver.get(f"{BASE_URL}/master.html")
-    driver.find_element(By.ID, "login-id").send_keys(login_id)
-    driver.find_element(By.ID, "password").send_keys(password)
-    driver.find_element(By.ID, "login-button").click()
-
-
 def open_console(driver, make_user):
     login_id = make_user(role="master")
-    log_in_master(driver, login_id, E2E_PASSWORD)
+    log_in(driver, login_id, E2E_PASSWORD)
     # 一覧は操作のたびに描き直されるので、古くなった行を読んだときはやり直す
     wait = WebDriverWait(driver, 10, ignored_exceptions=[StaleElementReferenceException])
     wait.until(EC.url_contains("/admin.html"))
@@ -85,35 +79,14 @@ def session_exists(db, token_hash):
 
 # --- ログイン画面 ---
 
-def test_sample_master_logs_in_from_master_page(driver):
-    log_in_master(driver, "master", "master-password")
+def test_sample_master_logs_in_from_normal_page(driver):
+    # マスター管理者も、一般ユーザーや管理者と同じログイン画面からログインする
+    log_in(driver, "master", "master-password")
     wait = WebDriverWait(driver, 10)
     wait.until(EC.url_contains("/admin.html"))
     show_admins_page(wait)
     # サンプルの管理者が一覧に出る
     wait.until(EC.text_to_be_present_in_element((By.ID, "adminTableBody"), "admin"))
-
-
-def test_master_cannot_log_in_from_normal_page(driver, make_user):
-    login_id = make_user(role="master")
-    log_in(driver, login_id, E2E_PASSWORD)
-    WebDriverWait(driver, 10).until(
-        EC.text_to_be_present_in_element((By.ID, "error"), "マスター管理者用のログイン画面"))
-    assert api(driver, "GET", "/api/me") == 401
-
-
-def test_admin_and_user_cannot_log_in_from_master_page(driver, make_user):
-    for role in ("admin", "user"):
-        log_in_master(driver, make_user(role=role), E2E_PASSWORD)
-        WebDriverWait(driver, 10).until(
-            EC.text_to_be_present_in_element((By.ID, "error"), "マスター管理者のアカウントではありません"))
-        assert api(driver, "GET", "/api/me") == 401
-
-
-def test_wrong_password_on_master_page(driver, make_user):
-    log_in_master(driver, make_user(role="master"), "wrong-password")
-    WebDriverWait(driver, 10).until(
-        EC.text_to_be_present_in_element((By.ID, "error"), "パスワードが違います"))
 
 
 def test_admin_does_not_see_admin_management(driver, make_user):
@@ -131,10 +104,10 @@ def test_admin_does_not_see_admin_management(driver, make_user):
     assert driver.find_element(By.ID, "page-dashboard").is_displayed()
 
 
-def test_logout_returns_to_master_login(driver, make_user):
+def test_logout_returns_to_login_page(driver, make_user):
     _, wait = open_console(driver, make_user)
     driver.find_element(By.ID, "logoutButton").click()
-    wait.until(EC.url_contains("/master.html"))
+    wait.until(EC.presence_of_element_located((By.ID, "login-form")))
     assert api(driver, "GET", "/api/me") == 401
 
 
@@ -151,7 +124,7 @@ def test_added_admin_can_log_in_to_admin_page(driver, db, make_user):
     assert user_row(db, login_id)["password_hash"].startswith("$argon2")
 
     driver.find_element(By.ID, "logoutButton").click()
-    wait.until(EC.url_contains("/master.html"))
+    wait.until(EC.presence_of_element_located((By.ID, "login-form")))
     log_in(driver, login_id, E2E_PASSWORD)
     wait.until(EC.url_contains("/admin.html"))
 
@@ -213,25 +186,35 @@ def test_reset_admin_password(driver, db, make_user):
     assert not session_exists(db, other_device)
 
     driver.find_element(By.ID, "logoutButton").click()
-    wait.until(EC.url_contains("/master.html"))
+    wait.until(EC.presence_of_element_located((By.ID, "login-form")))
     log_in(driver, admin_id, E2E_PASSWORD)
     wait.until(EC.text_to_be_present_in_element((By.ID, "error"), "パスワードが違います"))
     log_in(driver, admin_id, NEW_PASSWORD)
     wait.until(EC.url_contains("/admin.html"))
 
 
-def test_master_changes_own_password(driver, make_user):
-    login_id, wait = open_console(driver, make_user)
+@pytest.mark.parametrize("role", ["admin", "master"])
+def test_own_password_change_logs_out_other_sessions(driver, db, make_user, role):
+    """管理者もマスター管理者も「アカウント設定」で自分のパスワードを変えられ、
+    ほかの端末はログアウトし、変更した端末はログインしたまま"""
+    login_id = make_user(role=role)
+    log_in(driver, login_id, E2E_PASSWORD)
+    wait = WebDriverWait(driver, 10)
+    wait.until(EC.url_contains("/admin.html"))
+    other_device = add_session(db, login_id)
+
     wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="account"]'))).click()
     form = driver.find_element(By.ID, "passwordForm")
     form.find_element(By.NAME, "current_password").send_keys(E2E_PASSWORD)
     form.find_element(By.NAME, "new_password").send_keys(NEW_PASSWORD)
     form.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
     wait.until(EC.text_to_be_present_in_element((By.ID, "passwordMessage"), "パスワードを変更しました"))
+    assert not session_exists(db, other_device)
+    assert api(driver, "GET", "/api/me") == 200
 
     driver.find_element(By.ID, "logoutButton").click()
-    wait.until(EC.url_contains("/master.html"))
-    log_in_master(driver, login_id, NEW_PASSWORD)
+    wait.until(EC.presence_of_element_located((By.ID, "login-form")))
+    log_in(driver, login_id, NEW_PASSWORD)
     wait.until(EC.url_contains("/admin.html"))
 
 
@@ -280,7 +263,7 @@ def test_admin_cannot_deactivate_other_admins_or_see_masters(driver, db, make_us
 
 def test_logged_in_master_is_sent_to_admin_page(driver, make_user):
     _, wait = open_console(driver, make_user)
-    for page in ("/", "/home.html", "/master.html"):
+    for page in ("/", "/home.html"):
         driver.get(f"{BASE_URL}{page}")
         wait.until(EC.url_contains("/admin.html"))
 

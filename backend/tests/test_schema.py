@@ -20,6 +20,8 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
 @pytest.mark.parametrize("table, column", [
     ("users", "role"),
     ("users", "is_active"),
+    ("users", "last_login_dt"),
+    ("sessions", "previous_login_dt"),
     ("task_type", "is_active"),
 ])
 def test_missing_column_fails_with_reset_message(conn, table, column):
@@ -60,10 +62,10 @@ def test_missing_settings_table_fails_with_reset_message(conn):
         check_schema(conn)
 
 
-def test_settings_have_exactly_one_row_with_rules_on_by_default(conn):
+def test_settings_have_exactly_one_row_with_rules_off_by_default(conn):
     conn.execute(text("UPDATE app_settings SET reject_past_unavailable = DEFAULT, reject_overlapping_unavailable = DEFAULT"))
     rows = conn.execute(text("SELECT * FROM app_settings")).all()
     assert len(rows) == 1
-    assert rows[0].reject_past_unavailable and rows[0].reject_overlapping_unavailable
+    assert not rows[0].reject_past_unavailable and not rows[0].reject_overlapping_unavailable
     with pytest.raises(IntegrityError):
         conn.execute(text("INSERT INTO app_settings (id) VALUES (2)"))

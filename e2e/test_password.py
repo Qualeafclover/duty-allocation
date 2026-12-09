@@ -17,6 +17,8 @@ def open_home(driver, make_user):
     log_in(driver, login_id, E2E_PASSWORD)
     wait = WebDriverWait(driver, 10)
     wait.until(EC.url_contains("/home.html"))
+    # パスワード変更は「アカウント設定」のページにある
+    wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="account"]'))).click()
     wait.until(EC.visibility_of_element_located((By.ID, "password-form")))
     return login_id, wait
 
