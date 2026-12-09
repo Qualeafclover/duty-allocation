@@ -4,6 +4,7 @@ from app.auth import hash_password
 
 # 開発用のアカウント。SEED_SAMPLE_USERS=true のとき起動時に作成する
 SAMPLE_USERS = [
+    {"login_id": "master", "name": "マスター管理者", "password": "master-password", "role": "master", "task_points": 0},
     {"login_id": "admin", "name": "管理者", "password": "admin-password", "role": "admin", "task_points": 0},
     {"login_id": "alice", "name": "Alice", "password": "alice-password", "task_points": 3},
     {"login_id": "bob", "name": "Bob", "password": "bob-password", "task_points": 1},

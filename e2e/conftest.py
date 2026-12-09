@@ -53,14 +53,32 @@ E2E_PASSWORD = "e2e-password"
 
 
 @pytest.fixture
+def rules(db):
+    """非番日時登録のルール（管理者の「詳細設定」）をテスト用に変える。設定はシステム全体で 1 つなので、
+    最初はどちらもオンにして、終わったら（失敗しても）テストの前の値に戻す"""
+    before = db.execute(
+        "SELECT reject_past_unavailable, reject_overlapping_unavailable FROM app_settings"
+    ).fetchone()
+
+    def set_rules(past=True, overlap=True):
+        db.execute(
+            "UPDATE app_settings SET reject_past_unavailable = %s, reject_overlapping_unavailable = %s",
+            (past, overlap),
+        )
+    set_rules()
+    yield set_rules
+    set_rules(before["reject_past_unavailable"], before["reject_overlapping_unavailable"])
+
+
+@pytest.fixture
 def make_user(db):
-    """一般ユーザーをデータベースに直接作り、ユーザーIDを返す。
+    """ユーザー（role="admin" で管理者）をデータベースに直接作り、ユーザーIDを返す。
     サンプルユーザーを無効にしたりすると他のテストに影響するので、テストごとに新しく作る"""
-    def make():
+    def make(role="user"):
         login_id = f"e2e-{uuid.uuid4().hex[:8]}"
         db.execute(
-            "INSERT INTO users (login_id, name, password_hash) VALUES (%s, %s, %s)",
-            (login_id, f"E2E {login_id}", PasswordHasher().hash(E2E_PASSWORD)),
+            "INSERT INTO users (login_id, name, role, password_hash) VALUES (%s, %s, %s, %s)",
+            (login_id, f"E2E {login_id}", role, PasswordHasher().hash(E2E_PASSWORD)),
         )
         return login_id
     return make

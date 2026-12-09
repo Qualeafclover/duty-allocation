@@ -47,13 +47,15 @@ def create_session(conn, user_id):
     # 期限切れのセッションは使われないまま残るので、ログインのたびに片付ける
     conn.execute(text("DELETE FROM sessions WHERE expires_dt <= LOCALTIMESTAMP"))
     token = secrets.token_urlsafe(32)
+    # 前回のログイン日時をセッションに写してから、最後のログイン日時を今に更新する
     conn.execute(
         text(
-            "INSERT INTO sessions (token_hash, user_id, expires_dt) "
-            "VALUES (:token_hash, :user_id, LOCALTIMESTAMP + :lifetime)"
+            "INSERT INTO sessions (token_hash, user_id, expires_dt, previous_login_dt) "
+            "SELECT :token_hash, id, LOCALTIMESTAMP + :lifetime, last_login_dt FROM users WHERE id = :user_id"
         ),
         {"token_hash": _hash_token(token), "user_id": user_id, "lifetime": SESSION_LIFETIME},
     )
+    conn.execute(text("UPDATE users SET last_login_dt = LOCALTIMESTAMP WHERE id = :user_id"), {"user_id": user_id})
     return token
 
 
@@ -65,7 +67,7 @@ def get_session_user(conn, token):
     return conn.execute(
         text(
             "SELECT u.id, u.login_id, u.name, u.role, u.task_points, "
-            "       s.created_dt AS login_dt, s.expires_dt "
+            "       s.created_dt AS login_dt, s.expires_dt, s.previous_login_dt "
             "FROM sessions s JOIN users u ON u.id = s.user_id "
             "WHERE s.token_hash = :token_hash AND s.expires_dt > LOCALTIMESTAMP AND u.is_active"
         ),

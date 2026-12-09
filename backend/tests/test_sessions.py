@@ -1,5 +1,7 @@
 """authenticate と get_session_user をデータベースに対して直接確かめる。
 E2E では「ログイン画面に戻された」としか分からないので、ここで理由ごとに分けて確かめる"""
+from datetime import datetime
+
 import pytest
 from sqlalchemy import text
 
@@ -72,6 +74,43 @@ def test_valid_session(conn, user_id):
     user = get_session_user(conn, token)
     assert (user.id, user.login_id, user.role) == (user_id, "unit-user", "user")
     assert user.expires_dt > user.login_dt
+
+
+# --- 前回のログイン ---
+
+def last_login(conn, user_id):
+    return conn.execute(text("SELECT last_login_dt FROM users WHERE id = :id"), {"id": user_id}).scalar()
+
+
+def test_first_login_has_no_previous_login(conn, user_id):
+    assert last_login(conn, user_id) is None
+    user = get_session_user(conn, create_session(conn, user_id))
+    assert user.previous_login_dt is None
+    # 最後のログイン日時は、このログインの日時になる
+    assert last_login(conn, user_id) == user.login_dt
+
+
+def test_previous_login_is_the_login_before_this_one(conn, user_id):
+    earlier = datetime(2030, 1, 1, 9, 0)
+    conn.execute(text("UPDATE users SET last_login_dt = :dt WHERE id = :id"), {"dt": earlier, "id": user_id})
+    user = get_session_user(conn, create_session(conn, user_id))
+    assert user.previous_login_dt == earlier
+    assert last_login(conn, user_id) == user.login_dt
+
+
+def test_previous_login_does_not_change_during_the_session(conn, user_id):
+    # 別の端末でログインし直しても、このセッションの「前回のログイン」は変わらない
+    token = create_session(conn, user_id)
+    create_session(conn, user_id)
+    assert get_session_user(conn, token).previous_login_dt is None
+
+
+def test_previous_login_is_per_user(conn, user_id):
+    other = conn.execute(
+        text("INSERT INTO users (login_id, name, last_login_dt) VALUES ('unit-other', 'ほか', '2030-01-01 09:00') RETURNING id")
+    ).scalar()
+    create_session(conn, user_id)
+    assert last_login(conn, other) == datetime(2030, 1, 1, 9, 0)
 
 
 def test_session_token_is_stored_only_as_hash(conn, user_id):

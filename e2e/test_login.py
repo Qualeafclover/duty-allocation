@@ -1,6 +1,9 @@
+import pytest
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
+
+from conftest import E2E_PASSWORD
 
 BASE_URL = "http://localhost:8000"
 
@@ -56,3 +59,32 @@ def test_member_list_hides_admins(driver):
     wait = WebDriverWait(driver, 10)
     wait.until(EC.text_to_be_present_in_element((By.ID, "users"), "Bob"))
     assert "管理者" not in driver.find_element(By.ID, "users").text
+
+
+# --- 前回のログイン ---
+# 一般ユーザーはマイページ、管理者とマスター管理者はダッシュボードに表示する
+
+PREVIOUS_LOGIN = {"user": ("/home.html", "previous-login-dt"), "admin": ("/admin.html", "previousLogin"),
+                  "master": ("/admin.html", "previousLogin")}
+
+
+@pytest.mark.parametrize("role", ["user", "admin", "master"])
+def test_previous_login_is_shown(driver, db, make_user, role):
+    page, element_id = PREVIOUS_LOGIN[role]
+    login_id = make_user(role=role)
+    wait = WebDriverWait(driver, 10)
+
+    # 初めてのログイン
+    log_in(driver, login_id, E2E_PASSWORD)
+    wait.until(EC.url_contains(page))
+    wait.until(EC.text_to_be_present_in_element((By.ID, element_id), "初めてのログインです"))
+
+    # 2 回目は、1 回目のログイン日時を表示する（分かりやすい日時に書き換えて確かめる）
+    driver.delete_all_cookies()
+    db.execute("UPDATE users SET last_login_dt = '2030-01-02 03:04:00' WHERE login_id = %s", (login_id,))
+    log_in(driver, login_id, E2E_PASSWORD)
+    wait.until(EC.url_contains(page))
+    wait.until(EC.text_to_be_present_in_element((By.ID, element_id), "2030/01/02 03:04"))
+    # 最後のログイン日時は、今回のログインで更新される
+    last = db.execute("SELECT last_login_dt FROM users WHERE login_id = %s", (login_id,)).fetchone()
+    assert last["last_login_dt"].year != 2030
