@@ -16,7 +16,6 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
-      <button class="nav-item" data-page="raffle"><span class="nav-icon">⚄</span>抽選</button>
       <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
       <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
@@ -52,7 +51,6 @@
         <div class="menu-grid">
           <button class="menu-card" data-go="users"><div class="menu-card-icon blue">♙</div><div><h3>ユーザー管理</h3><p>ユーザーの登録・一覧確認・ポイントの調整・有効/無効の切り替えを行います。</p><span class="card-link">ユーザー管理を開く <b>→</b></span></div></button>
           <button class="menu-card" data-go="tasks"><div class="menu-card-icon purple">☷</div><div><h3>任務種類の管理</h3><p>任務の一覧確認・新規追加・有効/無効の切り替えを行います。</p><span class="card-link">任務管理を開く <b>→</b></span></div></button>
-          <button class="menu-card" data-go="raffle"><div class="menu-card-icon blue">⚄</div><div><h3>抽選</h3><p>任務と受付期間を選んで抽選し、各回の当選者と、除外された人とその理由を確認します。</p><span class="card-link">抽選を開く <b>→</b></span></div></button>
         </div>
         <div class="notice"><span>ⓘ</span><div><strong>管理者向けの操作</strong><p>ユーザーと任務は削除せず、無効にします。無効のユーザーはログインできず、無効の任務は割り当てに使われません。</p></div></div>
       </section>
@@ -79,22 +77,6 @@
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
         </div>
-      </section>
-
-      <section class="page" id="page-raffle">
-        <div class="page-heading">
-          <div><p class="eyebrow">RAFFLE</p><h1>抽選</h1><p class="subheading">任務と受付期間を選んで抽選します。ポイントが少ない人から当選します。</p></div>
-        </div>
-        <div class="content-card">
-          <form class="raffle-form" id="raffleForm">
-            <div class="field"><label for="raffleSet">抽選するセット</label><select id="raffleSet" required></select></div>
-            <div class="field"><label for="raffleSeed">乱数シード（任意）</label><input id="raffleSeed" type="number" min="0" max="999999" step="1" placeholder="空欄なら自動"><small>同じシードなら同じ結果になります。</small></div>
-            <button type="submit" class="primary-btn" id="raffleButton">抽選する</button>
-          </form>
-          <div class="empty-state hidden" id="raffleEmpty"><div>⚄</div><strong>抽選できるセットがありません</strong><p>任務の受付期間（task_set）が登録されていません。</p></div>
-        </div>
-        <div class="notice"><span>ⓘ</span><div><strong>結果はまだ保存されません</strong><p>抽選結果は画面に表示するだけで、データベースには書き込みません。ポイントも変わりません。</p></div></div>
-        <div id="raffleResult"></div>
       </section>
 
       <section class="page" id="page-settings">
