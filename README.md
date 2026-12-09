@@ -97,7 +97,8 @@ ldd downloads/chromedriver-linux64/chromedriver downloads/chrome-linux64/chrome 
 
 | コマンド | 内容 |
 |---|---|
-| `make setup` | ローカルの Python 環境を準備し、Chrome をダウンロードします |
+| `make setup` | ローカルの Python 環境を準備し、Chrome をダウンロードします。Git のフック（`main` への直接のコミットを止める、ブランチが古いと知らせる）も有効にします |
+| `make branch NAME=feat/xxx` | 最新の `origin/main` から作業用のブランチを作ります。新しい作業は、必ずこれで始めてください |
 | `make chrome` | Chrome と ChromeDriver の最新版を `downloads/` にダウンロードします（バージョン指定: `make chrome VERSION=142.0.7444.59`） |
 | `make up` | アプリをビルドして起動し、ログを表示します |
 | `make down` | コンテナを停止して削除します（データベースのデータは残ります） |
@@ -110,6 +111,7 @@ ldd downloads/chromedriver-linux64/chromedriver downloads/chrome-linux64/chrome 
 
 ## 変更するとき
 
+- **ブランチ:** 新しい作業は `make branch NAME=feat/xxx` で、最新の `origin/main` から始めます。ブランチを切り替えたときや Claude Code を起動したときに、`origin/main` の新しいコミットが入っていなければ「注意:」と表示されます。そのブランチで作業を続けるなら、先に `git merge origin/main` で取り込んでください。
 - **スキーマ:** テーブルの関係と、割り当て・抽選の流れは `docs/database.md` にまとめています。`db/init.sql` を編集して `make reset` を実行し、`make up` で起動します。このスクリプトはデータベースが空のときだけ実行されます。これは一時的な方法で、チームでスキーマ変更を共有し始める前に Alembic のマイグレーションへ移行します。
 - **日時:** 日時はすべてタイムゾーンなしの日本時間で扱います（データベースは `TIMESTAMP`、API は `2026-12-01T09:00:00` の形）。新しい日時の列も `TIMESTAMPTZ` ではなく `TIMESTAMP` にし、SQL の現在時刻には `now()` ではなく `LOCALTIMESTAMP` を使ってください。フロントエンドでは `home.html` の `parseDateTime` などを使い、`new Date("2026-12-01T09:00")` のようにブラウザーのタイムゾーンで読まないでください。
 - **依存パッケージ:** `uv add <パッケージ名>` を実行し、`pyproject.toml` と `uv.lock` をコミットしてから、`make up` で再ビルドします。
