@@ -88,8 +88,14 @@ body {
     width: 250px;
     height: 100vh;
     padding: 26px 17px 18px;
+    /* 縦が短い画面でメニューが入りきらないときは、重ならずにスクロールさせる */
+    overflow-y: auto;
     background: var(--surface);
     border-right: 1px solid var(--line);
+}
+
+.sidebar > * {
+    flex-shrink: 0;
 }
 
 .brand {
@@ -1324,4 +1330,67 @@ tr.inactive .user-avatar {
     .search-wrap {
         width: 100%;
     }
+}
+
+
+/* ===== 詳細設定 ===== */
+
+.settings-form {
+    display: grid;
+    gap: 12px;
+    padding: 18px 22px;
+}
+
+.setting-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    cursor: pointer;
+}
+
+.setting-row input {
+    flex: none;
+    width: 18px;
+    height: 18px;
+    margin: 2px 0 0;
+}
+
+.setting-row strong {
+    display: block;
+    font-size: 14px;
+}
+
+.setting-row small {
+    display: block;
+    margin-top: 4px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+/* 保存していない変更がある項目 */
+.setting-row.unsaved {
+    border-color: var(--red);
+    box-shadow: inset 3px 0 0 var(--red);
+}
+
+.settings-actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 12px;
+}
+
+.unsaved-note {
+    color: var(--red);
+    font-size: 12px;
+}
+
+.settings-note {
+    margin: 0 22px 18px;
+    color: var(--muted);
+    font-size: 12px;
 }

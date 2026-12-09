@@ -28,6 +28,13 @@ def show_page(driver, wait, page):
     wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, f'.nav-item[data-page="{page}"]'))).click()
 
 
+def set_show_admins(driver, checked):
+    """ユーザー一覧の「管理者も表示」のチェックを切り替える"""
+    checkbox = driver.find_element(By.ID, "userShowAdmins")
+    if checkbox.is_selected() != checked:
+        checkbox.click()
+
+
 def set_show_inactive(driver, page, checked):
     """「無効も表示」のチェックを切り替える（page は "users" か "tasks"）"""
     checkbox = driver.find_element(By.ID, f"{page[:-1]}ShowInactive")
@@ -106,9 +113,37 @@ def log_out(driver, wait):
     wait.until(EC.presence_of_element_located((By.ID, "login-form")))
 
 
+def test_dashboard_counts_users_and_admins_separately(driver, db):
+    wait = open_admin(driver)
+    counts = db.execute(
+        "SELECT count(*) FILTER (WHERE role = 'user') AS users, count(*) FILTER (WHERE role = 'admin') AS admins "
+        "FROM users WHERE is_active"
+    ).fetchone()
+    wait.until(lambda d: d.find_element(By.ID, "userCount").text == str(counts["users"]))
+    assert driver.find_element(By.ID, "adminCount").text == str(counts["admins"])
+
+
+def test_admins_are_hidden_until_toggled(driver, make_user):
+    other_admin, regular = make_user(role="admin"), make_user()
+    wait = open_admin(driver)
+    show_page(driver, wait, "users")
+    wait_for_row(driver, wait, "userTableBody", regular)
+    assert table_row(driver, "userTableBody", other_admin) is None
+    assert table_row(driver, "userTableBody", "管理者") is None  # サンプルの管理者（自分）も出ない
+
+    set_show_admins(driver, True)
+    wait_for_row(driver, wait, "userTableBody", other_admin)
+    wait_for_row(driver, wait, "userTableBody", "管理者")
+    assert table_row(driver, "userTableBody", regular) is not None
+
+    set_show_admins(driver, False)
+    wait.until(lambda d: table_row(d, "userTableBody", other_admin) is None)
+
+
 def test_admin_cannot_deactivate_self(driver):
     wait = open_admin(driver)
     show_page(driver, wait, "users")
+    set_show_admins(driver, True)
     row = wait_for_row(driver, wait, "userTableBody", "admin")
     assert row.find_elements(By.TAG_NAME, "button") == []
 
@@ -303,6 +338,7 @@ def test_points_only_for_active_regular_users(driver, db, make_user):
     assert row.find_elements(By.CLASS_NAME, "adjust-btn") == []
 
     # 管理者の行にはポイントもボタンも出ない
+    set_show_admins(driver, True)
     admin_row = wait_for_row(driver, wait, "userTableBody", "管理者")  # サンプルの管理者の表示名
     assert admin_row.find_elements(By.CLASS_NAME, "adjust-btn") == []
     assert admin_row.find_elements(By.TAG_NAME, "td")[2].text == "—"
@@ -387,3 +423,57 @@ def test_blank_names_are_rejected_by_the_server(driver, db):
     assert api(driver, "POST", "/api/users", {"login_id": login_id, "name": "   ", "password": PASSWORD}) == 422
     assert api(driver, "POST", "/api/tasks", {"name": "   ", "points": 1}) == 422
     assert db.execute("SELECT 1 FROM users WHERE login_id = %s", (login_id,)).fetchone() is None
+
+
+# --- 管理者のパスワード変更 ---
+# サンプルの admin のパスワードを変えると他のテストに影響するので、テストごとに管理者を作る
+
+def open_account_page(driver, make_user):
+    login_id = make_user(role="admin")
+    log_in(driver, login_id, PASSWORD)
+    wait = WebDriverWait(driver, 10)
+    wait.until(EC.url_contains("/admin.html"))
+    show_page(driver, wait, "account")
+    wait.until(EC.visibility_of_element_located((By.ID, "passwordForm")))
+    return login_id, wait
+
+
+def change_admin_password(driver, wait, current, new):
+    form = driver.find_element(By.ID, "passwordForm")
+    form.find_element(By.NAME, "current_password").send_keys(current)
+    form.find_element(By.NAME, "new_password").send_keys(new)
+    form.find_element(By.CSS_SELECTOR, "button[type=submit]").click()
+    message = driver.find_element(By.ID, "passwordMessage")
+    wait.until(lambda d: message.is_displayed() and message.text.strip())
+    return message
+
+
+def test_admin_can_change_own_password(driver, make_user):
+    login_id, wait = open_account_page(driver, make_user)
+    message = change_admin_password(driver, wait, PASSWORD, "new-admin-password")
+    assert "パスワードを変更しました" in message.text
+    assert "success" in message.get_attribute("class")
+    assert driver.find_element(By.NAME, "current_password").get_attribute("value") == ""
+
+    log_out(driver, wait)
+    log_in(driver, login_id, PASSWORD)
+    wait.until(EC.text_to_be_present_in_element((By.ID, "error"), "パスワードが違います"))
+    log_in(driver, login_id, "new-admin-password")
+    wait.until(EC.url_contains("/admin.html"))
+
+
+def test_admin_wrong_current_password_shows_error(driver, db, make_user):
+    login_id, wait = open_account_page(driver, make_user)
+    before = db.execute("SELECT password_hash FROM users WHERE login_id = %s", (login_id,)).fetchone()
+    message = change_admin_password(driver, wait, "not-my-password", "new-admin-password")
+    assert message.text == "現在のパスワードが違います"
+    assert "error" in message.get_attribute("class")
+    after = db.execute("SELECT password_hash FROM users WHERE login_id = %s", (login_id,)).fetchone()
+    assert after == before
+
+
+def test_account_page_opens_from_url(driver, make_user):
+    _, wait = open_account_page(driver, make_user)
+    driver.refresh()
+    wait.until(EC.visibility_of_element_located((By.ID, "passwordForm")))
+    assert driver.find_element(By.ID, "breadcrumbCurrent").text == "アカウント設定"

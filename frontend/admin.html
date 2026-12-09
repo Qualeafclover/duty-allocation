@@ -16,6 +16,9 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
+      <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
+      <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
+      <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
       <div class="sidebar-bottom">
         <div class="admin-card">
           <div class="avatar">管</div>
@@ -39,8 +42,10 @@
           <div class="date-chip" id="today"></div>
         </div>
         <div class="stats-grid two-columns">
-          <article class="stat-card"><div class="stat-top"><span>有効なユーザー数</span><span class="stat-icon blue">♙</span></div><strong id="userCount">0</strong><small>ログインできるユーザー</small></article>
+          <article class="stat-card"><div class="stat-top"><span>有効なユーザー数</span><span class="stat-icon blue">♙</span></div><strong id="userCount">0</strong><small>ログインできる一般ユーザー</small></article>
+          <article class="stat-card"><div class="stat-top"><span>有効な管理者数</span><span class="stat-icon blue">♔</span></div><strong id="adminCount">0</strong><small>ログインできる管理者（マスター管理者を除く）</small></article>
           <article class="stat-card"><div class="stat-top"><span>有効な任務数</span><span class="stat-icon purple">☷</span></div><strong id="taskCount">0</strong><small>割り当てに使える任務</small></article>
+          <article class="stat-card"><div class="stat-top"><span>前回のログイン</span><span class="stat-icon green">⟲</span></div><strong class="stat-text" id="previousLogin"></strong><small>心当たりがないときは、パスワードを変更してください</small></article>
         </div>
         <div class="section-title"><div><h2>管理メニュー</h2><p>管理したい項目を選択してください。</p></div></div>
         <div class="menu-grid">
@@ -56,7 +61,7 @@
           <button class="primary-btn" id="addUserBtn">＋ 新規ユーザー</button>
         </div>
         <div class="content-card">
-          <div class="table-toolbar"><div><h2>ユーザー一覧</h2><p><span id="userTableCount">0</span> 件のユーザー</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="userShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="userSearch" type="search" placeholder="名前・IDで検索"></div></div></div>
+          <div class="table-toolbar"><div><h2>ユーザー一覧</h2><p><span id="userTableCount">0</span> 件のユーザー</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="userShowAdmins"> 管理者も表示</label><label class="toggle"><input type="checkbox" id="userShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="userSearch" type="search" placeholder="名前・IDで検索"></div></div></div>
           <div class="table-scroll"><table><thead><tr><th>ユーザー</th><th>ユーザーID</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="userTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="userEmpty"><div>♙</div><strong>ユーザーが見つかりません</strong><p>検索条件を変更するか、新規ユーザーを登録してください。</p></div>
         </div>
@@ -71,6 +76,58 @@
           <div class="table-toolbar"><div><h2>登録済み任務</h2><p><span id="taskTableCount">0</span> 件の任務</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="taskShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="taskSearch" type="search" placeholder="任務名で検索"></div></div></div>
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
+        </div>
+      </section>
+
+      <section class="page" id="page-settings">
+        <div class="page-heading">
+          <div><p class="eyebrow">SETTINGS</p><h1>詳細設定</h1><p class="subheading">システム全体のルールを変更します。変更はすべてのユーザーにすぐ反映されます。</p></div>
+        </div>
+        <div class="content-card user-tools">
+          <div class="table-toolbar"><div><h2>非番日時登録のルール</h2><p>ユーザーがマイページの「非番日時登録」で、非番の日時を登録・変更・削除するときの確認です。オフにすると、その確認を行いません。</p></div></div>
+          <form id="settingsForm" class="settings-form">
+            <label class="setting-row">
+              <input type="checkbox" name="reject_past_unavailable">
+              <span><strong>過去にかかる非番日時の登録・変更・削除を拒否する</strong><small>一部でも過去にかかる非番日時は、登録できません。すでに始まっている非番日時（終わったものも含む）は、変更も削除もできません。</small></span>
+            </label>
+            <label class="setting-row">
+              <input type="checkbox" name="reject_overlapping_unavailable">
+              <span><strong>期間が重なる非番日時の登録・変更を拒否する</strong><small>同じユーザーの登録済みの非番日時と期間が重なるものは、登録・変更できません（端が接するだけなら登録できます）。</small></span>
+            </label>
+            <!-- 保存していない変更があるときだけ表示する -->
+            <div class="settings-actions" id="settingsActions" hidden><span class="unsaved-note">保存していない変更があります</span><button class="primary-btn" type="submit" id="saveSettings">設定を保存</button></div>
+          </form>
+          <p class="form-message" id="settingsMessage" role="status" aria-live="polite" hidden></p>
+          <p class="settings-note">オフにしていたあいだに登録・変更された非番日時は、あとでオンに戻してもそのまま残ります。</p>
+        </div>
+      </section>
+
+      <!-- マスター管理者だけに表示する -->
+      <section class="page" id="page-admins">
+        <div class="page-heading">
+          <div><p class="eyebrow">ADMIN MANAGEMENT</p><h1>管理者の管理</h1><p class="subheading">管理者の追加、パスワードの再設定、有効/無効の切り替えを行います。</p></div>
+          <button class="primary-btn" id="addAdminBtn">＋ 管理者を追加</button>
+        </div>
+        <div class="content-card">
+          <div class="table-toolbar"><div><h2>管理者一覧</h2><p><span id="adminTableCount">0</span> 件の管理者</p></div><div class="toolbar-right"><label class="toggle"><input type="checkbox" id="adminShowInactive"> 無効も表示</label><div class="search-wrap"><span>⌕</span><input id="adminSearch" type="search" placeholder="名前・IDで検索"></div></div></div>
+          <div class="table-scroll"><table><thead><tr><th>管理者</th><th>ユーザーID</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="adminTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="adminEmpty"><div>♔</div><strong>管理者が見つかりません</strong><p>検索条件を変更するか、管理者を追加してください。</p></div>
+        </div>
+        <div class="notice"><span>ⓘ</span><div><strong>管理者は削除せず、無効にします</strong><p>履歴の ID を残すため、データは削除しません。無効の管理者はログインできず、ログイン中ならその場でログアウトします。</p></div></div>
+      </section>
+
+      <section class="page" id="page-account">
+        <div class="page-heading">
+          <div><p class="eyebrow">ACCOUNT</p><h1>アカウント設定</h1><p class="subheading">ログイン中の管理者アカウントのパスワードを変更します。</p></div>
+        </div>
+        <div class="content-card user-tools">
+          <div class="table-toolbar"><div><h2>パスワード変更</h2><p>新しいパスワードは8文字以上で入力してください。変更すると、ほかの端末やブラウザーからはログアウトします。</p></div></div>
+          <form id="passwordForm" class="user-form password-form">
+            <label>現在のパスワード<input type="password" name="current_password" autocomplete="current-password" required></label>
+            <label>新しいパスワード<input type="password" name="new_password" minlength="8" autocomplete="new-password" required></label>
+            <button class="primary-btn" type="submit">パスワードを変更</button>
+          </form>
+          <p class="form-message" id="passwordMessage" role="status" aria-live="polite" hidden></p>
         </div>
       </section>
     </main>
