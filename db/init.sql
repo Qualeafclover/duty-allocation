@@ -1,6 +1,10 @@
+-- テーブルの関係と、割り当て・抽選の流れは docs/database.md を見てください。
+--
 -- 日時はすべてタイムゾーンなしの日本時間で保存する（例: 2026-12-01 09:00:00）。
 -- 現在時刻は now() ではなく LOCALTIMESTAMP を使う（docker-compose.yml でデータベースを Asia/Tokyo にしている）
+-- start_dt〜end_dt の期間は、start_dt を含み end_dt を含まない（9:00〜12:00 と 12:00〜15:00 は重ならない）
 
+-- ユーザー（一般ユーザー、管理者、マスター管理者）
 CREATE TABLE users (
     id SERIAL PRIMARY KEY,
     login_id TEXT NOT NULL UNIQUE,
@@ -9,6 +13,8 @@ CREATE TABLE users (
     role TEXT NOT NULL DEFAULT 'user' CHECK (role IN ('master', 'admin', 'user')),
     -- argon2 のハッシュ。NULL のユーザーはログインできない
     password_hash TEXT,
+    -- 確定したポイント。任務が完了したときに加算する。管理者が調整することもある。
+    -- 当選したがまだ完了していない任務のポイントは、ここには入れず assignment から計算する
     task_points INTEGER NOT NULL DEFAULT 0,
     -- 削除の代わりに無効にする。無効のユーザーはログインできない
     is_active BOOLEAN NOT NULL DEFAULT true,
@@ -36,63 +42,124 @@ CREATE TABLE app_settings (
 );
 INSERT INTO app_settings (id) VALUES (1);
 
+-- drand（https://docs.drand.love）から取得する乱数。抽選（raffle）1 回につき 1 行と、
+-- 期間（period）の強制割り当てのタイブレークに 1 行使う。
+-- どのラウンドを使うかは、抽選・期間を作るときに決めておく（あとから都合のよいラウンドを選べないように）
 CREATE TABLE rand_source (
     id SERIAL PRIMARY KEY,
-    avail_dt TIMESTAMP,
-    rand_val TEXT
+    -- drand のチェーンのハッシュ（16 進数 64 文字）。30 秒ごとの default チェーンは 8990e7a9…
+    chain_hash TEXT NOT NULL CHECK (chain_hash ~ '^[0-9a-f]{64}$'),
+    -- 使うラウンドの番号
+    round_number BIGINT NOT NULL CHECK (round_number >= 1),
+    -- そのラウンドの乱数が公開される日時（日本時間）。
+    -- チェーンの genesis_time（UTC の UNIX 時刻）+ (round_number - 1) × period 秒 から計算できる
+    avail_dt TIMESTAMP NOT NULL,
+    -- 取得した乱数（32 バイトを 16 進数 64 文字で）。取得するまでは NULL
+    randomness TEXT CHECK (randomness ~ '^[0-9a-f]{64}$'),
+    -- 乱数の元になった署名（16 進数。default チェーンなら 192 文字）。drand の公開鍵で検証できる
+    signature TEXT CHECK (signature ~ '^([0-9a-f]{2})+$'),
+    -- 1 つ前のラウンドの署名。default チェーンでは、署名の検証に使う
+    -- （署名されたメッセージは sha256(previous_signature + ラウンドの番号の 8 バイト)）
+    previous_signature TEXT CHECK (previous_signature ~ '^([0-9a-f]{2})+$'),
+    -- 乱数・署名・前の署名は、すべて取得済みか、すべてまだか
+    CHECK ((randomness IS NULL) = (signature IS NULL) AND (signature IS NULL) = (previous_signature IS NULL)),
+    -- 乱数は署名の SHA-256。違う値は保存できない（署名そのものの検証は、取得するときにバックエンドで行う）
+    CHECK (randomness = encode(sha256(decode(signature, 'hex')), 'hex'))
 );
 
+-- 任務の種類（例: トイレ掃除）
 CREATE TABLE task_type (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
+    -- 完了したときにもらえるポイント
     points INTEGER NOT NULL CHECK (points >= 1),
     -- 削除の代わりに無効にする
     is_active BOOLEAN NOT NULL DEFAULT true
 );
 
+-- 申し込みの期間。中に抽選（raffle）が 1 回以上ある。task_set は期間が終わったあとに始まる
 CREATE TABLE period (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
+    -- 申し込みの期間。この間は辞退できる。end_dt に、埋まらなかった枠を強制的に割り当てる
     start_dt TIMESTAMP NOT NULL,
-    end_dt TIMESTAMP NOT NULL
-);
-
-CREATE TABLE raffle (
-    id SERIAL PRIMARY KEY,
-    period_id INTEGER NOT NULL REFERENCES period(id),
-    start_dt TIMESTAMP,
-    end_dt TIMESTAMP,
+    end_dt TIMESTAMP NOT NULL,
+    -- 期間の終わりに、埋まらなかった枠を強制的に割り当てるときのタイブレークに使う乱数
     rand_source_id INTEGER REFERENCES rand_source(id)
 );
 
+-- 抽選。期間の中に 1 回以上あり、回数は管理者が決める。同じ期間の抽選どうしは重ならない
+CREATE TABLE raffle (
+    id SERIAL PRIMARY KEY,
+    period_id INTEGER NOT NULL REFERENCES period(id),
+    -- 応募を受け付ける期間。end_dt のあと、rand_source の乱数で、この抽選のすべての task_set の当選者を決める
+    start_dt TIMESTAMP,
+    end_dt TIMESTAMP,
+    -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに決める
+    rand_source_id INTEGER REFERENCES rand_source(id)
+);
+
+-- 具体的な 1 件の任務（例: 12/8 9:00〜10:00 のトイレ掃除、3 人）。期間（period）で申し込みを受け付ける。
+-- 抽選の回数とは関係なく、1 つの task_set の枠が、いくつかの抽選に分けて埋まることもある
 CREATE TABLE task_set (
     id SERIAL PRIMARY KEY,
     task_type_id INTEGER NOT NULL REFERENCES task_type(id),
+    -- 申し込みを受け付ける期間
     period_id INTEGER NOT NULL REFERENCES period(id),
+    -- 必要な人数
     manpower_need INTEGER NOT NULL,
+    -- 任務を行う時間帯。期間（period）が終わったあとに始まる。終わったら、システムが自動で完了にする
     start_dt TIMESTAMP NOT NULL,
     end_dt TIMESTAMP NOT NULL
 );
 
+-- ユーザーと task_set の組（応募・当選・完了など）。抽選のたびに応募し直すので、抽選ごとに 1 行
 CREATE TABLE assignment (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
     task_set_id INTEGER NOT NULL REFERENCES task_set(id),
-    status TEXT NOT NULL
+    -- どの抽選への応募か。期間の終わりの強制割り当てで作った行は NULL
+    raffle_id INTEGER REFERENCES raffle(id),
+    -- 値は未定（仮: Applied、Selected、Rejected、Completed、Withdrawn）
+    status TEXT NOT NULL,
+    -- 辞退した日時。辞退していなければ NULL。抽選の end_dt より前なら、その抽選の応募者に含めない
+    -- （status だけでは、抽選の前に辞退したのか、当選したあとに辞退したのかが分からないため）
+    withdrawn_dt TIMESTAMP,
+    -- 同じ抽選に同じ task_set へ 2 回応募できない。強制割り当て（raffle_id が NULL）も 1 人 1 行
+    UNIQUE NULLS NOT DISTINCT (user_id, task_set_id, raffle_id)
 );
 
+-- 期間の締め切り時点の、有効な一般ユーザー全員のポイント（強制割り当てに使う）。
+-- ポイントはあとから変わるので、強制割り当てを誰でも確かめられるように、その時点の値を残す
+CREATE TABLE deadline_time_capsule (
+    id SERIAL PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    period_id INTEGER NOT NULL REFERENCES period(id),
+    -- 締め切り時点の users.task_points
+    points INTEGER NOT NULL,
+    -- 当選したがまだ完了していない任務のポイントの合計（assignment から計算した値）
+    pending_points INTEGER NOT NULL,
+    UNIQUE (user_id, period_id)
+);
+
+-- ユーザーの非番の日時（マイページの「非番日時登録」）。この時間帯と重なる task_set には応募できない
 CREATE TABLE unavailable (
     id SERIAL PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id),
+    -- 終日の非番は、その日の 0:00〜次の日の 0:00 として保存する（画面では 23:59 までと表示する）
     start_dt TIMESTAMP NOT NULL,
     end_dt TIMESTAMP NOT NULL,
+    -- 公開メモ（ほかのメンバーにも見える）。500 文字まで
     details TEXT
 );
 
+-- 記録（未実装）。ユーザーと管理者が見るためのもので、抽選などの処理には使わない。
+-- ポイント調整の理由なども、ここに保存する予定
 CREATE TABLE log (
     id SERIAL PRIMARY KEY,
     event_name TEXT NOT NULL,
     log_dt TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    -- この日時から公開する（予定）
     reveal_dt TIMESTAMP,
     details TEXT
 );

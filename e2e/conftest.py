@@ -1,4 +1,5 @@
 import os
+import time
 import uuid
 from pathlib import Path
 
@@ -7,7 +8,9 @@ import pytest
 from argon2 import PasswordHasher
 from psycopg.rows import dict_row
 from selenium import webdriver
+from selenium.common.exceptions import ElementClickInterceptedException, ElementNotInteractableException
 from selenium.webdriver.chrome.service import Service
+from selenium.webdriver.remote.webelement import WebElement
 
 DOWNLOADS = Path(__file__).parent.parent / "downloads"
 CHROME = DOWNLOADS / "chrome-linux64" / "chrome"
@@ -16,6 +19,40 @@ CHROMEDRIVER = DOWNLOADS / "chromedriver-linux64" / "chromedriver"
 DATABASE_URL = os.environ.get(
     "E2E_DATABASE_URL", "postgresql://duty:password@127.0.0.1:5432/duty"
 )
+
+# 要素が押せる・入力できるようになるまで待つ最大の秒数
+INTERACT_TIMEOUT = 10
+
+
+def until_interactable(action):
+    """action を、要素が操作できるようになるまで繰り返す。
+
+    ページの表示が終わる前（まだ隠れている、ほかの要素が上に重なっている）に操作すると、
+    Selenium はすぐにエラーにする。少し待てば操作できることが多いので、
+    INTERACT_TIMEOUT 秒までやり直し、それでもだめなら最後のエラーでテストを失敗させる
+    """
+    deadline = time.monotonic() + INTERACT_TIMEOUT
+    while True:
+        try:
+            return action()
+        except (ElementNotInteractableException, ElementClickInterceptedException):
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.1)
+
+
+class WaitingWebElement(WebElement):
+    """click・send_keys・clear を、操作できるようになるまで待ってから行う要素"""
+
+    def click(self):
+        until_interactable(super().click)
+
+    def send_keys(self, *value):
+        send_keys = super().send_keys
+        until_interactable(lambda: send_keys(*value))
+
+    def clear(self):
+        until_interactable(super().clear)
 
 
 def pytest_addoption(parser):
@@ -37,6 +74,8 @@ def driver(request):
         options.add_argument("--headless=new")
 
     driver = webdriver.Chrome(service=Service(str(CHROMEDRIVER)), options=options)
+    # find_element などで見つけた要素を、すべて WaitingWebElement にする
+    driver._web_element_cls = WaitingWebElement
     yield driver
     driver.quit()
 
