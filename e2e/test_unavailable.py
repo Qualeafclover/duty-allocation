@@ -2,6 +2,7 @@
 ほかのテストや開発用のデータには影響しない"""
 from datetime import date, datetime, timedelta
 
+import pytest
 from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support import expected_conditions as EC
@@ -10,6 +11,11 @@ from selenium.webdriver.support.ui import WebDriverWait
 from conftest import E2E_PASSWORD
 from test_access import api
 from test_login import log_in
+
+
+@pytest.fixture(autouse=True)
+def rules_on(rules):
+    """このファイルのテストは、非番日程のルールがどちらもオンの状態で確かめる（終わったら元に戻る）"""
 
 
 def a_day_next_month():
@@ -296,16 +302,32 @@ def test_editing_into_another_entry_is_rejected(driver, db, make_user):
     assert entries_in_db(db, login_id)[0]["end_dt"] == local(day, 12)
 
 
-def test_finished_entry_has_no_edit_button(driver, db, make_user):
+def test_only_future_entries_have_buttons(driver, db, make_user):
+    """すでに始まっている日程（終わった日程も含む）は、変更も削除もできないのでボタンを出さない"""
     login_id, wait = open_page(driver, make_user)
     now = now_in_db(db)
     insert_entry(db, login_id, now - timedelta(days=2), now - timedelta(days=1), "終わった日程")
+    insert_entry(db, login_id, now - timedelta(hours=1), now + timedelta(hours=1), "今の日程")
+    insert_entry(db, login_id, now + timedelta(days=1), now + timedelta(days=2), "これからの日程")
     driver.refresh()
     wait.until(EC.element_to_be_clickable((By.CSS_SELECTOR, '.nav-item[data-page="calendar"]'))).click()
     driver.find_element(By.ID, "show-past").click()
-    wait_for_list(wait, driver, 1)
-    buttons = [b.text for b in driver.find_elements(By.CSS_SELECTOR, "#unavailable-list button")]
-    assert buttons == ["削除"]
+    wait_for_list(wait, driver, 3)
+    buttons = [[b.text for b in item.find_elements(By.TAG_NAME, "button")]
+               for item in driver.find_elements(By.CSS_SELECTOR, "#unavailable-list li")]
+    assert buttons == [[], [], ["編集", "削除"]]
+
+
+def test_entry_touching_the_past_cannot_be_changed_by_api(driver, db, make_user):
+    """画面にボタンがなくても、API を直接呼べば送れるので、サーバーでも断る"""
+    login_id, _ = open_page(driver, make_user)
+    now = now_in_db(db)
+    insert_entry(db, login_id, now - timedelta(hours=1), now + timedelta(hours=1), "今の日程")
+    entry_id = entries_in_db(db, login_id)[0]["id"]
+    body = {"start_dt": "2030-01-01T00:00:00", "end_dt": "2030-01-02T00:00:00", "details": "過去から外す"}
+    assert api(driver, "PUT", f"/api/me/unavailable/{entry_id}", body) == 400
+    assert api(driver, "DELETE", f"/api/me/unavailable/{entry_id}") == 400
+    assert entries_in_db(db, login_id)[0]["details"] == "今の日程"
 
 
 # --- 公開メモ ---

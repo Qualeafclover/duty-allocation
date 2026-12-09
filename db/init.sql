@@ -30,7 +30,7 @@ CREATE TABLE app_settings (
     -- 非番の日程: 同じユーザーの登録済みの日程と期間が重なる登録・変更を断る
     reject_overlapping_unavailable BOOLEAN NOT NULL DEFAULT true
 );
-INSERT INTO app_settings DEFAULT VALUES;
+INSERT INTO app_settings (id) VALUES (1);
 
 CREATE TABLE rand_source (
     id SERIAL PRIMARY KEY,

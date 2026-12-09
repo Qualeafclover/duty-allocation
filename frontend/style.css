@@ -1349,7 +1349,7 @@ tr.inactive .user-avatar {
 .settings-form {
     display: grid;
     gap: 12px;
-    padding: 0 22px 18px;
+    padding: 18px 22px;
 }
 
 .setting-row {
@@ -1382,9 +1382,22 @@ tr.inactive .user-avatar {
     line-height: 1.6;
 }
 
+/* 保存していない変更がある項目 */
+.setting-row.unsaved {
+    border-color: var(--red);
+    box-shadow: inset 3px 0 0 var(--red);
+}
+
 .settings-actions {
     display: flex;
+    align-items: center;
     justify-content: flex-end;
+    gap: 12px;
+}
+
+.unsaved-note {
+    color: var(--red);
+    font-size: 12px;
 }
 
 .settings-note {

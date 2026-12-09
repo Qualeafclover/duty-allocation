@@ -3,6 +3,7 @@ let me = null;
 let users = [];
 let tasks = [];
 let admins = [];  // マスター管理者のときだけ読み込む
+let savedSettings = {};  // 保存されている詳細設定（読み込み時と保存後に更新する）
 let modalType = null;
 let modalUser = null;  // ポイントを調整する相手
 
@@ -145,20 +146,34 @@ function renderAdmins() {
     }
 }
 
-// 詳細設定のチェックボックスに、保存されている値を入れる
+const settingInputs = () => [...$("settingsForm").querySelectorAll("input[type=checkbox]")];
+
+// 詳細設定のチェックボックスに、保存されている値を入れる。
+// 読み込み時と保存後だけ呼ぶ（refresh で呼ぶと、保存していない変更が消えてしまうため）
 function renderSettings(settings) {
-    for (const [name, value] of Object.entries(settings)) {
-        const input = $("settingsForm").elements[name];
-        if (input) input.checked = value;
+    savedSettings = settings;
+    for (const input of settingInputs()) {
+        if (input.name in settings) input.checked = settings[input.name];
     }
+    markUnsavedSettings();
+}
+
+// 保存していない変更がある項目に赤い線を付け、変更があるときだけ「設定を保存」を表示する
+function markUnsavedSettings() {
+    let changed = false;
+    for (const input of settingInputs()) {
+        const unsaved = input.checked !== savedSettings[input.name];
+        input.closest(".setting-row").classList.toggle("unsaved", unsaved);
+        if (unsaved) changed = true;
+    }
+    $("settingsActions").hidden = !changed;
 }
 
 async function refresh() {
-    let settings;
-    [users, tasks, admins, settings] = await Promise.all([
-        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [], api("/api/settings"),
+    [users, tasks, admins] = await Promise.all([
+        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [],
     ]);
-    renderUsers(); renderTasks(); renderAdmins(); renderSettings(settings);
+    renderUsers(); renderTasks(); renderAdmins();
 }
 
 function openModal(type, user = null) {
@@ -283,6 +298,10 @@ $("modalForm").addEventListener("submit", async (event) => {
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }
 });
+$("settingsForm").addEventListener("change", () => {
+    $("settingsMessage").hidden = true;
+    markUnsavedSettings();
+});
 $("settingsForm").addEventListener("submit", async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -349,7 +368,8 @@ async function initialize() {
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
-        await refresh();
+        const [settings] = await Promise.all([api("/api/settings"), refresh()]);
+        renderSettings(settings);
         document.querySelector("#page-dashboard").classList.add("active");
         const initial = location.hash.slice(1);
         if (initial in PAGES && (initial !== "admins" || isMaster())) showPage(initial);

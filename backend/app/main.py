@@ -19,7 +19,7 @@ logger = logging.getLogger("uvicorn.error")
 
 def check_schema(conn):
     """古い init.sql で作られたデータベースなら、分かりやすいメッセージで止める"""
-    has_sessions = conn.execute(
+    has_tables = conn.execute(
         text("SELECT to_regclass('sessions') IS NOT NULL AND to_regclass('app_settings') IS NOT NULL")
     ).scalar()
     has_columns = conn.execute(
@@ -44,7 +44,7 @@ def check_schema(conn):
             "AND pg_get_constraintdef(oid) LIKE '%''master''%')"
         )
     ).scalar()
-    if not has_sessions or not has_columns or has_timezone_columns or not allows_master:
+    if not has_tables or not has_columns or has_timezone_columns or not allows_master:
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"
@@ -319,16 +319,25 @@ def check_unavailable_rules(conn, user_id, body, editing=None):
         check_no_overlap(conn, user_id, body, editing)
 
 
+def touches_past(conn, entry):
+    """開始日時が現在より前なら、一部でも過去にかかっている（終わった日程も、始まっている日程も含む）"""
+    return entry.start_dt < conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+
+
 def check_not_past(conn, body, editing):
-    now = conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
-    if editing is not None and editing.end_dt <= now:
-        raise HTTPException(status_code=400, detail="終了した日程は変更できません")
-    # すでに始まっている日程は、開始日時を変えなければ終了日時やメモを変更できる
-    keeps_start = editing is not None and body.start_dt == editing.start_dt
-    if body.start_dt < now and not keeps_start:
+    """一部でも過去にかかる日程は、登録も変更もできない。
+    過去にかかるように変更することも、過去にかかっている日程を変更して過去から外すこともできない"""
+    if editing is not None and touches_past(conn, editing):
+        raise HTTPException(status_code=400, detail="すでに始まっている日程は変更できません")
+    # 開始日時が現在より後なら、終了日時も現在より後（終了日時は開始日時より後なので）
+    if touches_past(conn, body):
         raise HTTPException(status_code=422, detail="過去の日時は登録できません。開始日時を現在より後にしてください")
-    if body.end_dt <= now:
-        raise HTTPException(status_code=422, detail="過去の日時は登録できません。終了日時を現在より後にしてください")
+
+
+def check_can_delete(conn, entry):
+    """過去の日時を断る設定のときは、一部でも過去にかかっている日程は削除できない"""
+    if get_settings(conn).reject_past_unavailable and touches_past(conn, entry):
+        raise HTTPException(status_code=400, detail="すでに始まっている日程は削除できません")
 
 
 def check_no_overlap(conn, user_id, body, editing):
@@ -412,12 +421,14 @@ def update_unavailable(
 def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default=None)):
     user = require_user(session)
     with engine.begin() as conn:
-        result = conn.execute(
-            text("DELETE FROM unavailable WHERE id = :id AND user_id = :user_id"),
+        entry = conn.execute(
+            text("SELECT start_dt FROM unavailable WHERE id = :id AND user_id = :user_id FOR UPDATE"),
             {"id": unavailable_id, "user_id": user.id},
-        )
-    if result.rowcount == 0:
-        raise HTTPException(status_code=404, detail="日程が見つかりません")
+        ).first()
+        if entry is None:
+            raise HTTPException(status_code=404, detail="日程が見つかりません")
+        check_can_delete(conn, entry)
+        conn.execute(text("DELETE FROM unavailable WHERE id = :id"), {"id": unavailable_id})
 
 
 # ===== 詳細設定 =====

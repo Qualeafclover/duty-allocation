@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.main import UnavailableCreate, check_unavailable, check_unavailable_rules
+from app.main import UnavailableCreate, check_can_delete, check_unavailable, check_unavailable_rules
 
 # 日時はタイムゾーンなしの日本時間
 START = datetime(2030, 6, 3, 9, 0)
@@ -145,28 +145,49 @@ def test_editing_into_another_entry_is_rejected(conn, user_id, now):
     assert error.status_code == 409
 
 
-def test_started_entry_can_change_end_if_start_is_kept(conn, user_id, now):
-    editing = insert(conn, user_id, now - timedelta(hours=1), now + timedelta(hours=1))
-    check_unavailable_rules(conn, user_id, entry(editing.start_dt, now + timedelta(hours=5)), editing)
+def test_future_entry_can_be_edited(conn, user_id, now):
+    editing = insert(conn, user_id, now + timedelta(days=1), now + timedelta(days=2))
+    check_unavailable_rules(conn, user_id, entry(now + timedelta(days=3), now + timedelta(days=4)), editing)
 
 
-def test_started_entry_cannot_move_start_into_the_past(conn, user_id, now):
-    editing = insert(conn, user_id, now - timedelta(hours=1), now + timedelta(hours=1))
-    error = rejected(conn, user_id, entry(now - timedelta(hours=2), now + timedelta(hours=1)), editing)
+def test_future_entry_cannot_be_moved_into_the_past(conn, user_id, now):
+    editing = insert(conn, user_id, now + timedelta(days=1), now + timedelta(days=2))
+    error = rejected(conn, user_id, entry(now - timedelta(hours=1), now + timedelta(days=2)), editing)
+    assert error.status_code == 422
     assert "開始日時を現在より後" in error.detail
 
 
-def test_started_entry_cannot_end_in_the_past(conn, user_id, now):
-    editing = insert(conn, user_id, now - timedelta(hours=2), now + timedelta(hours=1))
-    error = rejected(conn, user_id, entry(editing.start_dt, now - timedelta(hours=1)), editing)
-    assert "終了日時を現在より後" in error.detail
-
-
-def test_finished_entry_cannot_be_edited(conn, user_id, now):
-    editing = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
-    error = rejected(conn, user_id, entry(now + timedelta(days=1), now + timedelta(days=2)), editing)
+# 始まっている日程（一部が過去）も、終わった日程も、どう変えようとしても断る
+@pytest.mark.parametrize("start, end", [
+    (timedelta(hours=-1), timedelta(hours=1)),   # 始まっている
+    (timedelta(days=-2), timedelta(days=-1)),    # 終わった
+])
+@pytest.mark.parametrize("new_start, new_end", [
+    (None, timedelta(hours=5)),                  # 開始日時はそのままで、終了日時を延ばす
+    (timedelta(days=1), timedelta(days=2)),      # 過去から外す
+    (timedelta(days=-3), timedelta(days=-2)),    # 過去の中で動かす
+])
+def test_entry_touching_the_past_cannot_be_edited(conn, user_id, now, start, end, new_start, new_end):
+    editing = insert(conn, user_id, now + start, now + end)
+    body = entry(editing.start_dt if new_start is None else now + new_start, now + new_end)
+    error = rejected(conn, user_id, body, editing)
     assert error.status_code == 400
-    assert "終了した日程は変更できません" in error.detail
+    assert "すでに始まっている日程は変更できません" in error.detail
+
+
+@pytest.mark.parametrize("start, end", [
+    (timedelta(hours=-1), timedelta(hours=1)),   # 始まっている
+    (timedelta(days=-2), timedelta(days=-1)),    # 終わった
+])
+def test_entry_touching_the_past_cannot_be_deleted(conn, user_id, now, start, end):
+    with pytest.raises(HTTPException) as error:
+        check_can_delete(conn, insert(conn, user_id, now + start, now + end))
+    assert error.value.status_code == 400
+    assert "すでに始まっている日程は削除できません" in error.value.detail
+
+
+def test_future_entry_can_be_deleted(conn, user_id, now):
+    check_can_delete(conn, insert(conn, user_id, now + timedelta(days=1), now + timedelta(days=2)))
 
 
 # --- 詳細設定でルールをオフにしたとき ---
@@ -180,6 +201,11 @@ def test_finished_entry_can_be_edited_when_past_rule_is_off(conn, user_id, now):
     set_rules(conn, past=False)
     editing = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
     check_unavailable_rules(conn, user_id, entry(now - timedelta(days=3), now - timedelta(days=1)), editing)
+
+
+def test_entry_touching_the_past_can_be_deleted_when_past_rule_is_off(conn, user_id, now):
+    set_rules(conn, past=False)
+    check_can_delete(conn, insert(conn, user_id, now - timedelta(hours=1), now + timedelta(hours=1)))
 
 
 def test_overlap_passes_when_overlap_rule_is_off(conn, user_id, now):

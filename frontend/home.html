@@ -270,8 +270,9 @@
             const rules = [];
             if (settings.reject_past_unavailable) rules.push("過去の日時");
             if (settings.reject_overlapping_unavailable) rules.push("登録済みの日程と重なる期間");
-            document.getElementById("unavailable-rules").textContent =
-                rules.length ? `${rules.join("や、")}は登録できません。` : "";
+            const text = rules.length ? [`${rules.join("や、")}は登録できません。`] : [];
+            if (settings.reject_past_unavailable) text.push("すでに始まっている日程は、変更も削除もできません。");
+            document.getElementById("unavailable-rules").textContent = text.join("");
         }
 
         async function loadUnavailable() {
@@ -354,9 +355,8 @@
                 });
                 const actions = document.createElement("span");
                 actions.className = "unavailable-actions";
-                // 過去の日時を断る設定のときは、終わった日程は変更できない（サーバーでも断る）ので、削除だけ出す
-                if (!settings.reject_past_unavailable || entryEnd(entry) > now) actions.append(edit);
-                actions.append(remove);
+                // 過去の日時を断る設定のときは、すでに始まっている日程は変更も削除もできない（サーバーでも断る）ので、ボタンを出さない
+                if (!settings.reject_past_unavailable || entryStart(entry) > now) actions.append(edit, remove);
                 item.append(label, actions);
                 list.append(item);
             }
