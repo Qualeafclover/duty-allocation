@@ -23,6 +23,10 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
     ("users", "last_login_dt"),
     ("sessions", "previous_login_dt"),
     ("task_type", "is_active"),
+    ("assignment", "raffle_id"),
+    ("assignment", "withdrawn_dt"),
+    ("period", "rand_source_id"),
+    ("rand_source", "previous_signature"),
 ])
 def test_missing_column_fails_with_reset_message(conn, table, column):
     # ロールバックされるので、実際の列は消えない
@@ -69,3 +73,85 @@ def test_settings_have_exactly_one_row_with_rules_off_by_default(conn):
     assert not rows[0].reject_past_unavailable and not rows[0].reject_overlapping_unavailable
     with pytest.raises(IntegrityError):
         conn.execute(text("INSERT INTO app_settings (id) VALUES (2)"))
+
+
+def test_missing_time_capsule_table_fails_with_reset_message(conn):
+    conn.execute(text("DROP TABLE deadline_time_capsule"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+# --- 抽選まわりの制約 ---
+
+DRAND_CHAIN = "8990e7a9aaed2ffed73dbd7092123d6f289930540d7651336225dc172e51b2ce"
+# drand の default チェーンのラウンド 1000000 の実際の値（https://api.drand.sh/{DRAND_CHAIN}/public/1000000）
+DRAND_ROUND = {
+    "randomness": "a26ba4d229c666f52a06f1a9be1278dcc7a80dbc1dd2004a1ae7b63cb79fd37e",
+    "signature": "87e355169c4410a8ad6d3e7f5094b2122932c1062f603e6628aba2e4cb54f46c3bf1083c3537cd3b99e8296784f46fb4"
+                 "0e090961cf9634f02c7dc2a96b69fc3c03735bc419962780a71245b72f81882cf6bb9c961bcf32da5624993bb747c9e5",
+    "previous_signature": "86bbc40c9d9347568967add4ddf6e351aff604352a7e1eec9b20dea4ca531ed6c7d38de9956ffc3bb5a7fabe28b3a36b"
+                          "069c8113bd9824135c3bff9b03359476f6b03beec179d4aeff456f4d34bbf702b9af78c3bb44e1892ace8e581bf4afa9",
+}
+
+
+@pytest.fixture
+def raffle_rows(conn):
+    """応募を 1 件入れられるだけの行を作り、その ID を返す"""
+    def insert(sql, **params):
+        return conn.execute(text(sql + " RETURNING id"), params).scalar()
+    user = insert("INSERT INTO users (login_id, name) VALUES ('unit-applicant', '応募者')")
+    task_type = insert("INSERT INTO task_type (name, points) VALUES ('unit-task', 1)")
+    period = insert("INSERT INTO period (name, start_dt, end_dt) VALUES ('unit', '2030-01-01', '2030-01-08')")
+    raffle = insert("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, '2030-01-01', '2030-01-04')", p=period)
+    task_set = insert(
+        "INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+        "VALUES (:t, :p, 1, '2030-01-10 09:00', '2030-01-10 10:00')", t=task_type, p=period)
+    return {"user": user, "raffle": raffle, "task_set": task_set}
+
+
+def apply(conn, rows, raffle_id):
+    conn.execute(
+        text("INSERT INTO assignment (user_id, task_set_id, raffle_id, status) VALUES (:u, :t, :r, 'Applied')"),
+        {"u": rows["user"], "t": rows["task_set"], "r": raffle_id},
+    )
+
+
+def test_same_raffle_application_cannot_be_duplicated(conn, raffle_rows):
+    apply(conn, raffle_rows, raffle_rows["raffle"])
+    with pytest.raises(IntegrityError):
+        apply(conn, raffle_rows, raffle_rows["raffle"])
+
+
+def test_forced_assignment_cannot_be_duplicated(conn, raffle_rows):
+    # 強制割り当て（raffle_id が NULL）も、同じ人に同じ task_set は 1 行だけ
+    apply(conn, raffle_rows, None)
+    with pytest.raises(IntegrityError):
+        apply(conn, raffle_rows, None)
+
+
+def insert_rand_source(conn, randomness=None, signature=None, previous_signature=None, chain_hash=DRAND_CHAIN):
+    conn.execute(
+        text("INSERT INTO rand_source (chain_hash, round_number, avail_dt, randomness, signature, previous_signature) "
+             "VALUES (:c, 1000000, '2030-01-04 00:00:30', :r, :s, :p)"),
+        {"c": chain_hash, "r": randomness, "s": signature, "p": previous_signature},
+    )
+
+
+def test_rand_source_accepts_drand_values(conn):
+    insert_rand_source(conn)  # ラウンドだけ決めて、乱数はまだ取得していない
+    insert_rand_source(conn, **DRAND_ROUND)
+
+
+@pytest.mark.parametrize("values", [
+    {**DRAND_ROUND, "randomness": "0" * 64},                  # 署名の SHA-256 と違う
+    {**DRAND_ROUND, "randomness": DRAND_ROUND["randomness"][:63]},  # 64 文字ではない
+    {**DRAND_ROUND, "randomness": DRAND_ROUND["randomness"].upper()},  # 大文字
+    {**DRAND_ROUND, "previous_signature": "xy"},              # 16 進数ではない
+    {**DRAND_ROUND, "signature": None},                       # 署名だけない
+    {**DRAND_ROUND, "previous_signature": None},              # 前の署名だけない
+    {"randomness": DRAND_ROUND["randomness"]},                # 乱数しかない
+    {"chain_hash": "not-a-hash"},
+])
+def test_rand_source_rejects_bad_values(conn, values):
+    with pytest.raises(IntegrityError):
+        insert_rand_source(conn, **values)

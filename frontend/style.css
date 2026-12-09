@@ -821,6 +821,23 @@ tr.inactive .user-avatar {
     font-size: 9px;
 }
 
+.field select {
+    width: 100%;
+    height: 41px;
+    padding: 0 11px;
+    border: 1px solid #dfe4ec;
+    border-radius: 7px;
+    outline: none;
+    background: var(--surface);
+    color: var(--ink);
+    font: 12px var(--font);
+}
+
+.field select:focus {
+    border-color: #7d9ce3;
+    box-shadow: 0 0 0 3px rgba(50, 105, 216, 0.08);
+}
+
 .form-error {
     min-height: 18px;
     margin: 0 0 12px;
@@ -1330,6 +1347,23 @@ tr.inactive .user-avatar {
     .search-wrap {
         width: 100%;
     }
+}
+
+/* 状態のバッジ（抽選の当選・落選・除外を表示するときに使う） */
+
+.status-badge.won {
+    background: var(--green-soft);
+    color: var(--green);
+}
+
+.status-badge.lost {
+    background: #f2f4f8;
+    color: var(--muted);
+}
+
+.status-badge.excluded {
+    background: #fbeeee;
+    color: var(--red);
 }
 
 

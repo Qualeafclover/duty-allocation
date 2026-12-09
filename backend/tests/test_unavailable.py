@@ -7,7 +7,7 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.main import UnavailableCreate, check_can_delete, check_unavailable, check_unavailable_rules
+from app.routers.unavailable import UnavailableCreate, check_can_delete, check_unavailable, check_unavailable_rules
 
 # 日時はタイムゾーンなしの日本時間
 START = datetime(2030, 6, 3, 9, 0)

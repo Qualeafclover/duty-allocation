@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# ブランチを切り替えた・作ったときに、origin/main より古くなっていないかを知らせる。Turned on by `make setup`.
+# 3 つ目の引数が 1 のときだけ（ファイル単位の git checkout では動かない）。rebase の途中でも動かない
+[[ "$3" == "1" ]] || exit 0
+git_dir="$(git rev-parse --git-dir)"
+[[ -d "$git_dir/rebase-merge" || -d "$git_dir/rebase-apply" ]] && exit 0
+script="$(git rev-parse --show-toplevel)/scripts/check_main.sh"
+# このスクリプトを追加する前の、古いコミットを開いたときは何もしない
+[[ -f "$script" ]] && bash "$script" >&2
+exit 0
