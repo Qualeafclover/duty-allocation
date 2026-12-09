@@ -29,11 +29,11 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/1 09:00" の形にする。
+// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/01 09:00" の形にする。
 // ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
 function formatDateTime(value) {
     return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
-        timeZone: "UTC", year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit",
+        timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
     });
 }
 
@@ -105,7 +105,9 @@ function renderUsers() {
         if (user.role === "user") actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
         row.append(identity, login, points, status, actions); $("userTableBody").append(row);
     }
-    $("userCount").textContent = users.filter((user) => user.is_active).length;
+    // ダッシュボードの数。一般ユーザーと管理者を分けて数える（/api/users にマスター管理者は入っていない）
+    $("userCount").textContent = users.filter((user) => user.is_active && user.role === "user").length;
+    $("adminCount").textContent = users.filter((user) => user.is_active && user.role === "admin").length;
 }
 
 function renderTasks() {

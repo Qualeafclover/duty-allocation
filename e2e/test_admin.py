@@ -113,6 +113,16 @@ def log_out(driver, wait):
     wait.until(EC.presence_of_element_located((By.ID, "login-form")))
 
 
+def test_dashboard_counts_users_and_admins_separately(driver, db):
+    wait = open_admin(driver)
+    counts = db.execute(
+        "SELECT count(*) FILTER (WHERE role = 'user') AS users, count(*) FILTER (WHERE role = 'admin') AS admins "
+        "FROM users WHERE is_active"
+    ).fetchone()
+    wait.until(lambda d: d.find_element(By.ID, "userCount").text == str(counts["users"]))
+    assert driver.find_element(By.ID, "adminCount").text == str(counts["admins"])
+
+
 def test_admins_are_hidden_until_toggled(driver, make_user):
     other_admin, regular = make_user(role="admin"), make_user()
     wait = open_admin(driver)

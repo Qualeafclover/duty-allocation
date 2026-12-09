@@ -84,7 +84,7 @@ def test_previous_login_is_shown(driver, db, make_user, role):
     db.execute("UPDATE users SET last_login_dt = '2030-01-02 03:04:00' WHERE login_id = %s", (login_id,))
     log_in(driver, login_id, E2E_PASSWORD)
     wait.until(EC.url_contains(page))
-    wait.until(EC.text_to_be_present_in_element((By.ID, element_id), "2030/1/2 03:04"))
+    wait.until(EC.text_to_be_present_in_element((By.ID, element_id), "2030/01/02 03:04"))
     # 最後のログイン日時は、今回のログインで更新される
     last = db.execute("SELECT last_login_dt FROM users WHERE login_id = %s", (login_id,)).fetchone()
     assert last["last_login_dt"].year != 2030

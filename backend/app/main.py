@@ -157,7 +157,7 @@ class ActiveUpdate(BaseModel):
 @app.patch("/api/users/{user_id}")
 def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cookie(default=None)):
     admin = require_admin(session)
-    # 自分を無効にすると、ログインできる管理者がいなくなる場合がある
+    # 自分自身は無効にできない（画面にもボタンを出していない）
     if user_id == admin.id:
         raise HTTPException(status_code=400, detail="自分自身の状態は変更できません")
     with engine.begin() as conn:
@@ -168,7 +168,7 @@ def set_user_active(user_id: int, body: ActiveUpdate, session: str | None = Cook
         ).first()
         if row is None:
             target = conn.execute(text("SELECT role FROM users WHERE id = :id"), {"id": user_id}).first()
-            # マスター管理者がいることは、管理者には知らせない
+            # マスター管理者はユーザー一覧に出さないので、存在しないユーザーと同じ 404 にする
             if target is None or target.role == "master":
                 raise HTTPException(status_code=404, detail="ユーザーが見つかりません")
             raise HTTPException(status_code=403, detail="管理者の有効・無効は、マスター管理者だけが変更できます")
@@ -303,7 +303,7 @@ def check_unavailable(body):
 
 
 def format_range(start_dt, end_dt):
-    """エラーメッセージ用に "2026/12/01 09:00〜2026/12/01 23:59" の形にする。
+    """エラーメッセージ用に "2026/12/01 09:00〜2026/12/01 23:59" の形にする（画面の日時と同じ形）。
     画面と同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる"""
     if end_dt.hour == 0 and end_dt.minute == 0:
         end_dt -= timedelta(minutes=1)

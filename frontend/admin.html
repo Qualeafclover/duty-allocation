@@ -41,8 +41,9 @@
           <div><p class="eyebrow">OVERVIEW</p><h1>ダッシュボード</h1><p class="subheading">管理者向けの管理メニューです。</p></div>
           <div class="date-chip" id="today"></div>
         </div>
-        <div class="stats-grid">
-          <article class="stat-card"><div class="stat-top"><span>有効なユーザー数</span><span class="stat-icon blue">♙</span></div><strong id="userCount">0</strong><small>ログインできるユーザー</small></article>
+        <div class="stats-grid two-columns">
+          <article class="stat-card"><div class="stat-top"><span>有効なユーザー数</span><span class="stat-icon blue">♙</span></div><strong id="userCount">0</strong><small>ログインできる一般ユーザー</small></article>
+          <article class="stat-card"><div class="stat-top"><span>有効な管理者数</span><span class="stat-icon blue">♔</span></div><strong id="adminCount">0</strong><small>ログインできる管理者（マスター管理者を除く）</small></article>
           <article class="stat-card"><div class="stat-top"><span>有効な任務数</span><span class="stat-icon purple">☷</span></div><strong id="taskCount">0</strong><small>割り当てに使える任務</small></article>
           <article class="stat-card"><div class="stat-top"><span>前回のログイン</span><span class="stat-icon green">⟲</span></div><strong class="stat-text" id="previousLogin"></strong><small>心当たりがないときは、パスワードを変更してください</small></article>
         </div>
