@@ -119,7 +119,8 @@ ldd downloads/chromedriver-linux64/chromedriver downloads/chrome-linux64/chrome 
 
 | パス | 内容 |
 |---|---|
-| `backend/app/` | FastAPI アプリとビジネスロジック |
+| `backend/app/` | FastAPI アプリ。`main.py` は起動時の確認と API の登録だけ |
+| `backend/app/routers/` | API。機能ごとに 1 ファイル（`users.py`、`unavailable.py` など）。新しい API はここに追加して、`main.py` の `ROUTERS` に加える |
 | `backend/tests/` | ユニットテスト（Docker 内で実行） |
 | `frontend/` | FastAPI が配信する静的ページ |
 | `db/init.sql` | スキーマの草案 |
