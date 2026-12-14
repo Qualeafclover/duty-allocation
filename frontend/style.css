@@ -1428,3 +1428,28 @@ tr.inactive .user-avatar {
     color: var(--muted);
     font-size: 12px;
 }
+
+/* --- 期間の管理 --- */
+
+/* 期間一覧の下に出す、選んだ期間の抽選と任務 */
+.period-detail {
+    margin-top: 23px;
+}
+
+/* 抽選と任務の見出しは、表の区切りとして上に線を引く */
+.period-detail .table-toolbar + .table-toolbar,
+.period-detail .table-scroll + .empty-state + .table-toolbar {
+    border-top: 1px solid var(--line);
+}
+
+/* 「詳細」を表示している期間の行 */
+tr.selected td {
+    background: #f0f5ff;
+}
+
+/* 日付と時刻を並べた入力欄 */
+.datetime-pair {
+    display: grid;
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+    gap: 8px;
+}

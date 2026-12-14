@@ -3,6 +3,8 @@ let me = null;
 let users = [];
 let tasks = [];
 let admins = [];  // マスター管理者のときだけ読み込む
+let periods = [];  // 期間。それぞれに抽選（raffles）と任務（task_sets）が入っている
+let selectedPeriodId = null;  // 「詳細」で抽選と任務を表示している期間
 let savedSettings = {};  // 保存されている詳細設定（読み込み時と保存後に更新する）
 let modalType = null;
 let modalUser = null;  // ポイントを調整する相手
@@ -37,7 +39,25 @@ function formatDateTime(value) {
     });
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
+// 終了日時は、0:00 で終わるものを前の日の 23:59 までとして見せる（入力の 23:59 は次の日の 0:00 として保存するため。
+// マイページの「非番日時登録」と同じ考え方）
+function formatEnd(value) {
+    if (value.slice(11, 16) !== "00:00") return formatDateTime(value);
+    const end = new Date(`${value.slice(0, 19)}Z`);
+    end.setUTCMinutes(end.getUTCMinutes() - 1);
+    return formatDateTime(end.toISOString());
+}
+const formatRange = (start, end) => `${formatDateTime(start)}〜${formatEnd(end)}`;
+
+// 日付（"2026-12-07"）と時刻（"23:59"）から、送る形（"2026-12-08T00:00:00"）を作る。
+// 終了時刻の 23:59 は「その日の終わりまで」とみなし、次の日の 0:00 にする
+function toDateTimeValue(dateValue, timeValue, isEnd) {
+    const value = new Date(`${dateValue}T${timeValue}:00Z`);
+    if (isEnd && timeValue === "23:59") value.setUTCMinutes(value.getUTCMinutes() + 1);
+    return value.toISOString().slice(0, 19);
+}
+
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 function showPage(page) {
@@ -131,6 +151,51 @@ function renderTasks() {
     $("taskCount").textContent = tasks.filter((task) => task.is_active).length;
 }
 
+// 期間の一覧。新しい期間が上
+function renderPeriods() {
+    $("periodTableCount").textContent = periods.length;
+    $("periodTableBody").replaceChildren();
+    $("periodEmpty").classList.toggle("hidden", periods.length > 0);
+    for (const period of periods) {
+        const row = document.createElement("tr");
+        if (period.id === selectedPeriodId) row.className = "selected";
+        const name = document.createElement("td"); name.textContent = period.name;
+        const range = document.createElement("td"); range.textContent = formatRange(period.start_dt, period.end_dt);
+        const raffles = document.createElement("td"); raffles.textContent = `${period.raffles.length} 回`;
+        const taskSets = document.createElement("td"); taskSets.textContent = `${period.task_sets.length} 件`;
+        const actions = document.createElement("td"); actions.className = "align-right";
+        const detail = document.createElement("button");
+        detail.className = "adjust-btn detail-btn";
+        detail.textContent = "詳細";
+        detail.addEventListener("click", () => { selectedPeriodId = period.id; renderPeriods(); });
+        actions.append(detail);
+        row.append(name, range, raffles, taskSets, actions); $("periodTableBody").append(row);
+    }
+    renderPeriodDetail();
+}
+
+// 選んだ期間の抽選と任務
+function renderPeriodDetail() {
+    const period = periods.find((item) => item.id === selectedPeriodId);
+    $("periodDetail").hidden = !period;
+    if (!period) return;
+    $("periodDetailTitle").textContent = period.name;
+    $("periodDetailRange").textContent = `申し込み期間: ${formatRange(period.start_dt, period.end_dt)}`;
+    const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
+    $("raffleTableBody").replaceChildren(...period.raffles.map((raffle) => {
+        const row = document.createElement("tr");
+        row.append(cell(formatRange(raffle.start_dt, raffle.end_dt)), cell(raffle.round_number), cell(formatDateTime(raffle.avail_dt)));
+        return row;
+    }));
+    $("raffleEmpty").classList.toggle("hidden", period.raffles.length > 0);
+    $("taskSetTableBody").replaceChildren(...period.task_sets.map((taskSet) => {
+        const row = document.createElement("tr");
+        row.append(cell(taskSet.task_name), cell(formatRange(taskSet.start_dt, taskSet.end_dt)), cell(`${taskSet.manpower_need} 人`));
+        return row;
+    }));
+    $("taskSetEmpty").classList.toggle("hidden", period.task_sets.length > 0);
+}
+
 // 管理者の一覧（マスター管理者の画面）
 function renderAdmins() {
     const query = $("adminSearch").value.trim().toLocaleLowerCase();
@@ -183,10 +248,10 @@ function markUnsavedSettings() {
 }
 
 async function refresh() {
-    [users, tasks, admins] = await Promise.all([
-        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [],
+    [users, tasks, admins, periods] = await Promise.all([
+        api("/api/users"), api("/api/tasks"), isMaster() ? api("/api/master/admins") : [], api("/api/periods"),
     ]);
-    renderUsers(); renderTasks(); renderAdmins();
+    renderUsers(); renderTasks(); renderAdmins(); renderPeriods();
 }
 
 function openModal(type, user = null) {
@@ -198,6 +263,9 @@ function openModal(type, user = null) {
         points: ["ADJUST POINTS", "ポイントを調整", "調整する"],
         admin: ["NEW ADMIN", "管理者を追加", "管理者を登録"],
         adminPassword: ["RESET PASSWORD", "パスワードを再設定", "再設定する"],
+        period: ["NEW PERIOD", "期間を追加", "期間を登録"],
+        raffle: ["NEW RAFFLE", "抽選を追加", "抽選を登録"],
+        taskSet: ["NEW TASK", "任務を追加", "任務を登録"],
     };
     [$("modalEyebrow").textContent, $("modalTitle").textContent, $("saveModal").textContent] = labels[type];
     const fields = $("modalFields"); fields.replaceChildren();
@@ -207,14 +275,36 @@ function openModal(type, user = null) {
         points: [["points", "調整するポイント", "number", "例: 5（加算）、-3（減算）"], ["reason", "理由（任意）", "text", "例: 当番を代わってもらったため"]],
         admin: [["name", "表示名", "text", "例: 山田 太郎"], ["login_id", "ユーザーID", "text", "ログインに使うID"], ["password", "初期パスワード", "password", "8文字以上"]],
         adminPassword: [["password", "新しいパスワード", "password", "8文字以上"]],
+        // 日時は日付と時刻に分けて入力する。4 つ目は時刻の初期値（開始は 00:00、終了は 23:59）
+        period: [["name", "期間名", "text", "例: 12月第2週の申し込み"], ["start_dt", "申し込みの開始日時", "datetime", "00:00"], ["end_dt", "申し込みの終了日時", "datetime", "23:59"]],
+        raffle: [["start_dt", "受付の開始日時", "datetime", "00:00"], ["end_dt", "受付の終了日時", "datetime", "23:59"]],
+        taskSet: [["task_type_id", "任務の種類", "select", ""], ["manpower_need", "必要な人数", "number", "1以上"], ["start_dt", "開始日時", "datetime", "00:00"], ["end_dt", "終了日時", "datetime", "23:59"]],
     }[type];
+    const period = periods.find((item) => item.id === selectedPeriodId);
     for (const [id, label, inputType, placeholder] of definitions) {
         const wrap = document.createElement("div"); wrap.className = "field";
         const caption = document.createElement("label"); caption.htmlFor = `field-${id}`; caption.textContent = label;
-        const input = document.createElement("input"); input.id = `field-${id}`; input.name = id; input.type = inputType; input.placeholder = placeholder; input.required = true;
+        const input = document.createElement(inputType === "select" ? "select" : "input");
+        input.id = `field-${id}`; input.name = id; input.required = true;
+        let control = input;
+        if (inputType === "datetime") {
+            // 日付（field-start_dt）と時刻（field-start_dt-time）。送るときに 1 つにまとめる
+            input.type = "date"; input.name = `${id}_date`;
+            const time = document.createElement("input");
+            time.type = "time"; time.id = `field-${id}-time`; time.name = `${id}_time`; time.value = placeholder; time.required = true;
+            time.setAttribute("aria-label", `${label}（時刻）`);
+            control = document.createElement("div"); control.className = "datetime-pair";
+            control.append(input, time);
+        } else if (inputType === "select") {
+            // 任務の種類は、有効なものだけ選べる
+            const active = tasks.filter((task) => task.is_active);
+            input.replaceChildren(...active.map((task) => new Option(`${task.name}（${task.points} pt）`, task.id)));
+            if (!active.length) input.append(new Option("有効な任務の種類がありません", ""));
+        } else { input.type = inputType; input.placeholder = placeholder; }
+        if (id === "manpower_need") { input.min = "1"; input.step = "1"; input.value = "1"; }
         if (id === "password") input.minLength = 8;
         if (id === "points") { input.min = "1"; input.step = "1"; input.value = "1"; }
-        wrap.append(caption, input);
+        wrap.append(caption, control);
         if (id === "password") {
             const note = document.createElement("small");
             note.textContent = type === "adminPassword"
@@ -229,6 +319,21 @@ function openModal(type, user = null) {
             note.textContent = `${user.name}（${user.login_id}）の現在のポイント: ${user.task_points} pt。正の数で加算、負の数で減算します（0 未満にはできません）。`;
             wrap.append(note);
         }
+        if (type === "raffle" && id === "end_dt") {
+            const note = document.createElement("small");
+            note.textContent = `期間（${formatRange(period.start_dt, period.end_dt)}）の中で、ほかの抽選と重ならないようにします。終了日時のあとに最初に公開される drand の乱数を使います。`;
+            wrap.append(note);
+        }
+        if (type === "taskSet" && id === "start_dt") {
+            const note = document.createElement("small");
+            note.textContent = `期間が終わったあと（${formatDateTime(period.end_dt)} 以降）に始まるようにします。`;
+            wrap.append(note);
+        }
+        if (id === "end_dt") {
+            const note = document.createElement("small");
+            note.textContent = "終了時刻の 23:59 は、その日の終わり（次の日の 0:00）までとして登録します。";
+            wrap.append(note);
+        }
         if (id === "reason") {
             input.required = false; input.maxLength = 200;
             const note = document.createElement("small");
@@ -237,9 +342,14 @@ function openModal(type, user = null) {
         }
         fields.append(wrap);
     }
+    // 開始日を選んだら、終了日が空か開始日より前のときは、同じ日にする
+    $("field-start_dt")?.addEventListener("change", (event) => {
+        const endDate = $("field-end_dt");
+        if (!endDate.value || endDate.value < event.target.value) endDate.value = event.target.value;
+    });
     $("formError").textContent = "";
     $("modalBackdrop").classList.remove("hidden");
-    fields.querySelector("input")?.focus();
+    fields.querySelector("input, select")?.focus();
 }
 
 function closeModal() { $("modalBackdrop").classList.add("hidden"); $("modalForm").reset(); }
@@ -281,6 +391,9 @@ $("userShowAdmins").addEventListener("change", renderUsers);
 $("taskShowInactive").addEventListener("change", renderTasks);
 $("addUserBtn").addEventListener("click", () => openModal("user"));
 $("addTaskBtn").addEventListener("click", () => openModal("task"));
+$("addPeriodBtn").addEventListener("click", () => openModal("period"));
+$("addRaffleBtn").addEventListener("click", () => openModal("raffle"));
+$("addTaskSetBtn").addEventListener("click", () => openModal("taskSet"));
 $("adminSearch").addEventListener("input", renderAdmins);
 $("adminShowInactive").addEventListener("change", renderAdmins);
 $("addAdminBtn").addEventListener("click", () => openModal("admin"));
@@ -290,13 +403,24 @@ $("modalBackdrop").addEventListener("click", (event) => { if (event.target === $
 $("modalForm").addEventListener("submit", async (event) => {
     event.preventDefault(); $("saveModal").disabled = true; $("formError").textContent = "";
     const values = Object.fromEntries(new FormData(event.currentTarget));
-    if ("points" in values) values.points = Number(values.points);
+    for (const key of ["points", "task_type_id", "manpower_need"]) {
+        if (key in values) values[key] = Number(values[key]);
+    }
+    // 日付と時刻を、タイムゾーンなしの日本時間 "2026-12-01T09:00:00" の形にまとめて送る
+    for (const key of ["start_dt", "end_dt"]) {
+        if (!(`${key}_date` in values)) continue;
+        values[key] = toDateTimeValue(values[`${key}_date`], values[`${key}_time`], key === "end_dt");
+        delete values[`${key}_date`]; delete values[`${key}_time`];
+    }
     // 理由はまだ保存しないので、サーバーには送らない（記録機能を作るときに送るようにする）
     delete values.reason;
     // 送信中に別のモーダルが開かれても変わらないよう、先に決めておく
     const [path, message] = {
         user: () => ["/api/users", "ユーザーを登録しました"],
         task: () => ["/api/tasks", "任務を登録しました"],
+        period: () => ["/api/periods", "期間を登録しました"],
+        raffle: () => [`/api/periods/${selectedPeriodId}/raffles`, "抽選を登録しました"],
+        taskSet: () => [`/api/periods/${selectedPeriodId}/task_sets`, "任務を登録しました"],
         admin: () => ["/api/master/admins", "管理者を登録しました"],
         adminPassword: () => [`/api/master/admins/${modalUser.id}/password`, `${modalUser.name} さんのパスワードを再設定しました`],
         points: () => [
@@ -306,8 +430,11 @@ $("modalForm").addEventListener("submit", async (event) => {
                 : `${modalUser.name} さんから ${-values.points} pt を減算しました`,
         ],
     }[modalType]();
+    const type = modalType;
     try {
-        await api(path, { method: "POST", body: JSON.stringify(values) });
+        const created = await api(path, { method: "POST", body: JSON.stringify(values) });
+        // 登録した期間の詳細を表示して、続けて抽選と任務を登録できるようにする
+        if (type === "period") selectedPeriodId = created.id;
         closeModal(); await refresh(); toast(message);
     } catch (error) { $("formError").textContent = error.message; }
     finally { $("saveModal").disabled = false; }

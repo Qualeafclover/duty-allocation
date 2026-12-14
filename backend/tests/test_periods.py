@@ -1,0 +1,217 @@
+"""期間・抽選・任務（task_set）の作成。API を通さず、確認のルールと保存される値を直接確かめる"""
+from datetime import datetime, timedelta
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+from sqlalchemy import text
+
+from app.routers.periods import (
+    DRAND_CHAIN, PeriodCreate, RaffleCreate, TaskSetCreate, create_period, create_raffle, create_task_set,
+    drand_round_dt, first_drand_round_after, list_periods,
+)
+
+
+# --- drand のラウンド ---
+
+def test_round_time_matches_drand():
+    # default チェーンのラウンド 1000000 は、2021-07-04 20:37:00 UTC（日本時間 7/5 5:37）に公開された
+    assert drand_round_dt(1000000) == datetime(2021, 7, 5, 5, 37, 0)
+    assert drand_round_dt(1) == datetime(2020, 7, 23, 0, 17, 30)
+
+
+def test_first_round_after_is_strictly_after():
+    published = drand_round_dt(1000000)
+    # ちょうど公開される日時なら、そのラウンドは使わず次のラウンドにする
+    assert first_drand_round_after(published) == 1000001
+    assert first_drand_round_after(published - timedelta(seconds=1)) == 1000000
+    assert first_drand_round_after(published - timedelta(seconds=30)) == 1000000
+    assert first_drand_round_after(published + timedelta(seconds=29)) == 1000001
+
+
+def test_first_round_after_is_published_within_30_seconds():
+    dt = datetime(2030, 1, 4, 12, 0, 7)
+    published = drand_round_dt(first_drand_round_after(dt))
+    assert dt < published <= dt + timedelta(seconds=30)
+
+
+def test_dates_before_drand_started_use_round_1():
+    assert first_drand_round_after(datetime(2000, 1, 1)) == 1
+
+
+# --- 作成 ---
+
+@pytest.fixture
+def now(conn):
+    """データベースの現在時刻（日本時間）。トランザクションの中では同じ値になる"""
+    return conn.execute(text("SELECT LOCALTIMESTAMP")).scalar().replace(microsecond=0)
+
+
+@pytest.fixture
+def period(conn, now):
+    """10 日後から 7 日間の期間を作り、その行を返す"""
+    start = now + timedelta(days=10)
+    period_id = create_period(conn, PeriodCreate(name="unit-期間", start_dt=start, end_dt=start + timedelta(days=7)))
+    return conn.execute(text("SELECT * FROM period WHERE id = :id"), {"id": period_id}).first()
+
+
+@pytest.fixture
+def task_type(conn):
+    return conn.execute(text("INSERT INTO task_type (name, points) VALUES ('unit-task', 1) RETURNING id")).scalar()
+
+
+def rand_source(conn, rand_source_id):
+    return conn.execute(text("SELECT * FROM rand_source WHERE id = :id"), {"id": rand_source_id}).first()
+
+
+def raffle(period, start_hours, end_hours):
+    return RaffleCreate(start_dt=period.start_dt + timedelta(hours=start_hours),
+                        end_dt=period.start_dt + timedelta(hours=end_hours))
+
+
+def task_set(period, task_type, start_hours=0, manpower_need=3):
+    start = period.end_dt + timedelta(hours=start_hours)
+    return TaskSetCreate(task_type_id=task_type, manpower_need=manpower_need,
+                         start_dt=start, end_dt=start + timedelta(hours=1))
+
+
+def assert_error(status, message, action):
+    with pytest.raises(HTTPException) as error:
+        action()
+    assert error.value.status_code == status
+    assert message in error.value.detail
+
+
+def test_period_gets_a_drand_round_after_it_ends(conn, period):
+    source = rand_source(conn, period.rand_source_id)
+    assert source.chain_hash == DRAND_CHAIN
+    assert source.round_number == first_drand_round_after(period.end_dt)
+    assert period.end_dt < source.avail_dt <= period.end_dt + timedelta(seconds=30)
+    assert source.randomness is None  # 乱数はまだ公開されていない
+
+
+def test_period_name_is_trimmed_and_required(conn, now):
+    start = now + timedelta(days=1)
+    period_id = create_period(conn, PeriodCreate(name="  12月第2週  ", start_dt=start, end_dt=start + timedelta(days=1)))
+    assert conn.execute(text("SELECT name FROM period WHERE id = :id"), {"id": period_id}).scalar() == "12月第2週"
+    assert_error(422, "名前を入力", lambda: create_period(
+        conn, PeriodCreate(name="   ", start_dt=start, end_dt=start + timedelta(days=1))))
+
+
+def test_period_end_must_be_after_start(conn, now):
+    start = now + timedelta(days=1)
+    assert_error(422, "終了日時は開始日時より後", lambda: create_period(
+        conn, PeriodCreate(name="unit", start_dt=start, end_dt=start)))
+
+
+def test_period_that_has_ended_is_rejected(conn, now):
+    # 乱数がもう公開されていて、結果を先に知ったうえで作れてしまうため
+    assert_error(422, "終了日時が過去", lambda: create_period(
+        conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=2), end_dt=now)))
+
+
+def test_period_that_has_started_but_not_ended_can_be_made(conn, now):
+    create_period(conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=1), end_dt=now + timedelta(days=1)))
+
+
+def test_datetime_with_timezone_is_rejected():
+    with pytest.raises(ValidationError):
+        RaffleCreate(start_dt="2030-01-01T09:00:00+09:00", end_dt="2030-01-02T09:00:00")
+
+
+def test_raffle_gets_a_drand_round_after_it_ends(conn, period):
+    raffle_id = create_raffle(conn, period.id, raffle(period, 0, 72))
+    row = conn.execute(text("SELECT * FROM raffle WHERE id = :id"), {"id": raffle_id}).first()
+    assert row.period_id == period.id
+    source = rand_source(conn, row.rand_source_id)
+    assert source.round_number == first_drand_round_after(row.end_dt)
+    assert row.end_dt < source.avail_dt
+    # 期間とは別の行（別のラウンド）を使う
+    assert row.rand_source_id != period.rand_source_id
+
+
+@pytest.mark.parametrize("start_hours, end_hours", [(-1, 24), (0, 24 * 7 + 1)])
+def test_raffle_must_be_inside_the_period(conn, period, start_hours, end_hours):
+    assert_error(422, "期間", lambda: create_raffle(conn, period.id, raffle(period, start_hours, end_hours)))
+
+
+def test_raffle_can_fill_the_whole_period(conn, period):
+    create_raffle(conn, period.id, raffle(period, 0, 24 * 7))
+
+
+def test_raffle_end_must_be_after_start(conn, period):
+    assert_error(422, "終了日時は開始日時より後", lambda: create_raffle(conn, period.id, raffle(period, 5, 5)))
+
+
+@pytest.mark.parametrize("start_hours, end_hours", [(0, 25), (47, 72), (24, 48), (30, 40), (0, 72)])
+def test_raffles_in_the_same_period_cannot_overlap(conn, period, start_hours, end_hours):
+    create_raffle(conn, period.id, raffle(period, 24, 48))
+    assert_error(409, "重なっています", lambda: create_raffle(conn, period.id, raffle(period, start_hours, end_hours)))
+
+
+def test_raffles_that_only_touch_can_both_be_made(conn, period):
+    create_raffle(conn, period.id, raffle(period, 0, 24))
+    create_raffle(conn, period.id, raffle(period, 24, 48))
+
+
+def test_raffles_in_other_periods_do_not_overlap(conn, period):
+    other = create_period(conn, PeriodCreate(name="unit-別", start_dt=period.start_dt, end_dt=period.end_dt))
+    create_raffle(conn, period.id, raffle(period, 0, 24))
+    create_raffle(conn, other, raffle(period, 0, 24))
+
+
+def test_raffle_that_has_ended_is_rejected(conn, now):
+    period_id = create_period(conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=2), end_dt=now + timedelta(days=1)))
+    assert_error(422, "終了日時が過去", lambda: create_raffle(
+        conn, period_id, RaffleCreate(start_dt=now - timedelta(days=2), end_dt=now - timedelta(days=1))))
+
+
+def test_raffle_in_missing_period_is_404(conn, period):
+    assert_error(404, "期間が見つかりません", lambda: create_raffle(conn, 0, raffle(period, 0, 24)))
+
+
+def test_task_set_starts_after_the_period_ends(conn, period, task_type):
+    task_set_id = create_task_set(conn, period.id, task_set(period, task_type, start_hours=0))
+    row = conn.execute(text("SELECT * FROM task_set WHERE id = :id"), {"id": task_set_id}).first()
+    assert (row.period_id, row.task_type_id, row.manpower_need) == (period.id, task_type, 3)
+    assert row.start_dt == period.end_dt  # 期間の終わりちょうどに始まるのはよい
+    assert_error(422, "期間が終わったあと", lambda: create_task_set(
+        conn, period.id, task_set(period, task_type, start_hours=-1)))
+
+
+def test_task_set_end_must_be_after_start(conn, period, task_type):
+    body = TaskSetCreate(task_type_id=task_type, manpower_need=1, start_dt=period.end_dt, end_dt=period.end_dt)
+    assert_error(422, "終了日時は開始日時より後", lambda: create_task_set(conn, period.id, body))
+
+
+def test_manpower_need_is_at_least_one_with_no_upper_limit(period, task_type):
+    task_set(period, task_type, manpower_need=1)
+    task_set(period, task_type, manpower_need=1_000_000)
+    with pytest.raises(ValidationError):
+        task_set(period, task_type, manpower_need=0)
+
+
+def test_large_manpower_need_is_saved(conn, period, task_type):
+    create_task_set(conn, period.id, task_set(period, task_type, manpower_need=2**31 - 1))
+
+
+def test_inactive_task_type_cannot_be_used(conn, period, task_type):
+    conn.execute(text("UPDATE task_type SET is_active = false WHERE id = :id"), {"id": task_type})
+    assert_error(422, "無効の任務", lambda: create_task_set(conn, period.id, task_set(period, task_type)))
+
+
+def test_missing_task_type_is_404(conn, period):
+    assert_error(404, "任務の種類が見つかりません", lambda: create_task_set(conn, period.id, task_set(period, 0)))
+
+
+def test_list_shows_raffles_and_task_sets_under_their_period(conn, period, task_type):
+    create_raffle(conn, period.id, raffle(period, 24, 48))
+    create_raffle(conn, period.id, raffle(period, 0, 24))
+    create_task_set(conn, period.id, task_set(period, task_type))
+    listed = next(p for p in list_periods(conn) if p["id"] == period.id)
+    assert listed["name"] == "unit-期間"
+    assert listed["round_number"] == first_drand_round_after(period.end_dt)
+    # 抽選は始まる順
+    assert [r["start_dt"] for r in listed["raffles"]] == [period.start_dt, period.start_dt + timedelta(hours=24)]
+    assert all(r["round_number"] for r in listed["raffles"])
+    assert [(t["task_name"], t["manpower_need"]) for t in listed["task_sets"]] == [("unit-task", 3)]

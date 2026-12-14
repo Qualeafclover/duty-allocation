@@ -9,10 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.db import engine
-from app.routers import account, admins, settings, tasks, unavailable, users
+from app.routers import account, admins, periods, settings, tasks, unavailable, users
 from app.seed import seed_sample_users
 
-ROUTERS = [account, users, tasks, unavailable, settings, admins]
+ROUTERS = [account, users, tasks, unavailable, settings, admins, periods]
 
 # Uvicorn と同じ形式でターミナルに出すため、Uvicorn のロガーを使う
 logger = logging.getLogger("uvicorn.error")
@@ -50,7 +50,16 @@ def check_schema(conn):
             "AND pg_get_constraintdef(oid) LIKE '%''master''%')"
         )
     ).scalar()
-    if not has_tables or not has_columns or has_timezone_columns or not allows_master:
+    # 抽選（raffle）の受付の開始・終了日時は必ず入る（以前は空にできた）
+    raffle_dates_required = conn.execute(
+        text(
+            "SELECT count(*) = 2 FROM information_schema.columns "
+            "WHERE table_schema = current_schema() AND table_name = 'raffle' "
+            "AND column_name IN ('start_dt', 'end_dt') AND is_nullable = 'NO'"
+        )
+    ).scalar()
+    if (not has_tables or not has_columns or has_timezone_columns or not allows_master
+            or not raffle_dates_required):
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"

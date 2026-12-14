@@ -75,6 +75,14 @@ def test_settings_have_exactly_one_row_with_rules_off_by_default(conn):
         conn.execute(text("INSERT INTO app_settings (id) VALUES (2)"))
 
 
+@pytest.mark.parametrize("column", ["start_dt", "end_dt"])
+def test_nullable_raffle_dates_fail_with_reset_message(conn, column):
+    # 抽選の受付の開始・終了日時を空にできた、以前の raffle テーブルのふりをする
+    conn.execute(text(f"ALTER TABLE raffle ALTER COLUMN {column} DROP NOT NULL"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
 def test_missing_time_capsule_table_fails_with_reset_message(conn):
     conn.execute(text("DROP TABLE deadline_time_capsule"))
     with pytest.raises(RuntimeError, match="make reset"):
@@ -135,6 +143,14 @@ def insert_rand_source(conn, randomness=None, signature=None, previous_signature
              "VALUES (:c, 1000000, '2030-01-04 00:00:30', :r, :s, :p)"),
         {"c": chain_hash, "r": randomness, "s": signature, "p": previous_signature},
     )
+
+
+@pytest.mark.parametrize("column", ["start_dt", "end_dt"])
+def test_raffle_dates_are_required(conn, raffle_rows, column):
+    period = conn.execute(text("SELECT period_id FROM raffle WHERE id = :id"), {"id": raffle_rows["raffle"]}).scalar()
+    other = "end_dt" if column == "start_dt" else "start_dt"
+    with pytest.raises(IntegrityError):
+        conn.execute(text(f"INSERT INTO raffle (period_id, {other}) VALUES (:p, '2030-01-05')"), {"p": period})
 
 
 def test_rand_source_accepts_drand_values(conn):

@@ -93,9 +93,9 @@ CREATE TABLE raffle (
     id SERIAL PRIMARY KEY,
     period_id INTEGER NOT NULL REFERENCES period(id),
     -- 応募を受け付ける期間。end_dt のあと、rand_source の乱数で、この抽選のすべての task_set の当選者を決める
-    start_dt TIMESTAMP,
-    end_dt TIMESTAMP,
-    -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに決める
+    start_dt TIMESTAMP NOT NULL,
+    end_dt TIMESTAMP NOT NULL,
+    -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに自動で決める（end_dt のあとに最初に公開されるラウンド）
     rand_source_id INTEGER REFERENCES rand_source(id)
 );
 
