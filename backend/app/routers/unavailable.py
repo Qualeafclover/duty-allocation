@@ -1,4 +1,5 @@
-"""非番の日時（マイページの「非番日時登録」）の一覧・登録・変更・削除"""
+"""非番の日時（マイページの「非番日時登録」）の一覧・登録・変更・削除と、
+管理者によるユーザーの非番の日時の確認・削除"""
 from datetime import timedelta
 
 from fastapi import APIRouter, Cookie, HTTPException
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field, NaiveDatetime
 from sqlalchemy import text
 
 from app.db import engine
-from app.deps import require_user
+from app.deps import require_admin, require_user
 from app.routers.settings import get_settings
 
 router = APIRouter()
@@ -156,3 +157,38 @@ def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default
             raise HTTPException(status_code=404, detail="日程が見つかりません")
         check_can_delete(conn, entry)
         conn.execute(text("DELETE FROM unavailable WHERE id = :id"), {"id": unavailable_id})
+
+
+# ===== 管理者による確認・削除 =====
+# ユーザーが自分では変更・削除できなくなった日程（過去にかかる日程など）を、管理者が消せるようにする。
+# 「詳細設定」のルールに関係なく、いつでも削除できる
+
+
+@router.get("/api/users/{user_id}/unavailable")
+def list_user_unavailable(user_id: int, session: str | None = Cookie(default=None)):
+    """そのユーザーの非番の日時を、過去の日程も含めてすべて返す"""
+    require_admin(session)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(f"SELECT {UNAVAILABLE_COLUMNS} FROM unavailable "
+                 "WHERE user_id = :user_id ORDER BY start_dt, id"),
+            {"user_id": user_id},
+        )
+        return [dict(row._mapping) for row in rows]
+
+
+def admin_delete_unavailable(conn, user_id, unavailable_id):
+    """ルールの設定を見ずに削除する。そのユーザーの日程でなければ False"""
+    result = conn.execute(
+        text("DELETE FROM unavailable WHERE id = :id AND user_id = :user_id"),
+        {"id": unavailable_id, "user_id": user_id},
+    )
+    return result.rowcount > 0
+
+
+@router.delete("/api/users/{user_id}/unavailable/{unavailable_id}", status_code=204)
+def remove_user_unavailable(user_id: int, unavailable_id: int, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.begin() as conn:
+        if not admin_delete_unavailable(conn, user_id, unavailable_id):
+            raise HTTPException(status_code=404, detail="日程が見つかりません")
