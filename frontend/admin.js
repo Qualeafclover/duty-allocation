@@ -37,7 +37,7 @@ function formatDateTime(value) {
     });
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 function showPage(page) {
@@ -46,7 +46,11 @@ function showPage(page) {
     $("breadcrumbCurrent").textContent = PAGES[page];
     history.replaceState(null, "", `#${page}`);
     $("sidebar").classList.remove("open");
+    // 開くたびに読み込み直して、最新の日程を見せる
+    if (page === "timeline") unavailableTimeline.refresh();
 }
+
+const unavailableTimeline = createUnavailableTimeline($("unavailableTimeline"));
 
 // 「有効」「無効」の表示
 function statusCell(isActive) {
