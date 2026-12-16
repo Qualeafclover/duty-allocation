@@ -21,11 +21,59 @@ Docker:
 
 Linux のシェルで `docker compose version` が動くことを確認してください。
 
+### sudo なしで Docker を使う
+
+`make up` などは `docker` を sudo なしで実行します。`docker` に sudo が必要な状態だと、次のようなエラーで止まります。
+
+```
+permission denied while trying to connect to the Docker daemon socket at unix:///var/run/docker.sock
+```
+
+Docker は `docker` グループに入っているユーザーだけが使えます。Ubuntu / Debian の Docker Engine でも、WSL の Docker Desktop でも、次の手順で自分を `docker` グループに加えます（最初の一回だけ sudo を使います）。
+
+```bash
+sudo groupadd -f docker
+sudo usermod -aG docker $USER
+```
+
+グループの変更は、ログインし直すまで反映されません。
+
+- **Ubuntu / Debian:** 一度ログアウトしてから、ログインし直します。
+- **WSL:** Windows の PowerShell で `wsl --shutdown` を実行してから、Ubuntu のターミナルを開き直します。
+
+開き直したら、sudo なしで動くことを確かめます。
+
+```bash
+groups                       # 一覧に docker があれば OK
+docker run --rm hello-world  # 「Hello from Docker!」と出れば OK
+```
+
+うまくいかないとき:
+
+- **`~/.docker/config.json: permission denied` と出る:** 以前に `sudo docker ...` を実行したため、設定フォルダーの持ち主が root になっています。`sudo chown -R "$USER":"$USER" ~/.docker` で直します。
+- **WSL で `docker` が見つからない、またはつながらない:** Docker Desktop が起動しているか、WSL 統合がオンになっているかを確かめてください（上の「Docker」の項目を参照）。WSL の中に `docker.io` などで別に Docker をインストールしていると Docker Desktop とぶつかるので、その場合は `sudo apt remove docker.io` などで削除してください。
+- **WSL で `error getting credentials ... docker-credential-desktop.exe: exec format error` と出る:** Docker が、ログイン情報を取り出すために Windows 側のプログラムを呼ぼうとして失敗しています。`~/.docker/config.json` を開き、次の行を削除して保存してください（`python` などの公開されているイメージを取ってくるだけなら、ログイン情報はいりません）。
+  ```json
+  "credsStore": "desktop.exe"
+  ```
+  削除したあとに `,` が余って `{ , }` のような形になったら、その `,` も消してください。中身が空になったら `{}` だけを残します。Docker Desktop が更新されたときなどに、この行が戻ってくることがあります。同じエラーが出たら、もう一度削除してください。
+- **それでも Docker のエラーで止まるとき:** 上の手順で直らない場合（例: `permission denied`）は、とりあえず `sudo` を付けて実行してください。
+  ```bash
+  sudo make up    # make down、make test、make reset も同じ
+  ```
+  `sudo` を付けてよいのは、Docker を使うこの 4 つだけです。`make setup`、`make chrome`、`make e2e` には付けないでください。プロジェクトのフォルダーに root のファイルができて、あとで sudo なしでは消せなくなります。
+
+`docker` グループに入ると、そのユーザーは Docker を通じてパソコンの管理者（root）と同じことができるようになります。自分専用の開発用パソコンや WSL では問題ありませんが、共用のサーバーでは管理者に相談してください。
+
 ### WSL での注意点
 
-- Windows の VS Code と Git for Windows で、そのまま作業できます。改行コードはリポジトリ側の設定（`.gitattributes`、`.vscode/settings.json`）で LF に揃えているので、各自の Git の設定を変える必要はありません。
-- `make` などのコマンドは WSL のターミナルで実行します。Windows 側（例: `C:\projects\duty-allocation`）にクローンした場合は、WSL から `/mnt/c/projects/duty-allocation` に移動して実行してください。
-- Windows 側のフォルダーは WSL から読み書きすると遅いため、`make setup` や `make up` に時間がかかることがあります。速さが気になる場合は、`~/projects/duty-allocation` のように Linux 側にクローンし、VS Code の [WSL 拡張機能](https://code.visualstudio.com/docs/remote/wsl)で開いてください。
+- リポジトリは `~/projects/duty-allocation` のように Linux 側にクローンし、VS Code の **WSL 拡張機能**で開いてください。
+  1. Windows の VS Code で、拡張機能（`Ctrl+Shift+X`）から **WSL**（`ms-vscode-remote.remote-wsl`、Microsoft 製）をインストールします。
+  2. `F1` を押して **WSL: Open Folder in WSL...** を選び、`/home/<ユーザー名>/projects/duty-allocation` を開きます。WSL のターミナルで、リポジトリのフォルダーに移動して `code .` を実行しても開けます。
+  3. 左下に **WSL: Ubuntu** と表示されていれば、WSL につながっています。VS Code の中のターミナルも、そのまま WSL のターミナルとして使えます。
+- WSL 拡張機能を使わずに、`\\wsl.localhost\...` のフォルダーを Windows の VS Code でそのまま開かないでください。Git for Windows がファイルの実行権限を読み取れず、変えていないファイル（`.githooks/` や `scripts/` など）が「変更あり」と表示されます。これをコミットすると、ほかのメンバーの環境で Git のフック（`main` への直接コミットを止める仕組みなど）が動かなくなります。
+- `code .` で `Exec format error` と出るときは、上の **WSL: Open Folder in WSL...** の方法で開いてください。
+- Windows 側（例: `C:\projects\duty-allocation`）にクローンして Git for Windows で作業することもできますが、WSL から読み書きするのが遅いため、`make setup` や `make up` に時間がかかります。その場合も、`make` などのコマンドは WSL のターミナルで `/mnt/c/projects/duty-allocation` に移動して実行します。
 
 ## はじめかた
 
