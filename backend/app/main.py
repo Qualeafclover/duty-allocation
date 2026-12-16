@@ -9,10 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.db import engine
-from app.routers import account, admins, periods, settings, tasks, unavailable, users
+from app.routers import account, admins, periods, settings, tasks, timeline, unavailable, users
 from app.seed import seed_sample_users
 
-ROUTERS = [account, users, tasks, unavailable, settings, admins, periods]
+ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods]
 
 # Uvicorn と同じ形式でターミナルに出すため、Uvicorn のロガーを使う
 logger = logging.getLogger("uvicorn.error")

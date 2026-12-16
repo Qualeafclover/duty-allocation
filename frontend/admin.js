@@ -31,33 +31,7 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/01 09:00" の形にする。
-// ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
-function formatDateTime(value) {
-    return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
-        timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-    });
-}
-
-// 終了日時は、0:00 で終わるものを前の日の 23:59 までとして見せる（入力の 23:59 は次の日の 0:00 として保存するため。
-// マイページの「非番日時登録」と同じ考え方）
-function formatEnd(value) {
-    if (value.slice(11, 16) !== "00:00") return formatDateTime(value);
-    const end = new Date(`${value.slice(0, 19)}Z`);
-    end.setUTCMinutes(end.getUTCMinutes() - 1);
-    return formatDateTime(end.toISOString());
-}
-const formatRange = (start, end) => `${formatDateTime(start)}〜${formatEnd(end)}`;
-
-// 日付（"2026-12-07"）と時刻（"23:59"）から、送る形（"2026-12-08T00:00:00"）を作る。
-// 終了時刻の 23:59 は「その日の終わりまで」とみなし、次の日の 0:00 にする
-function toDateTimeValue(dateValue, timeValue, isEnd) {
-    const value = new Date(`${dateValue}T${timeValue}:00Z`);
-    if (isEnd && timeValue === "23:59") value.setUTCMinutes(value.getUTCMinutes() + 1);
-    return value.toISOString().slice(0, 19);
-}
-
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 function showPage(page) {
@@ -66,7 +40,11 @@ function showPage(page) {
     $("breadcrumbCurrent").textContent = PAGES[page];
     history.replaceState(null, "", `#${page}`);
     $("sidebar").classList.remove("open");
+    // 開くたびに読み込み直して、最新の日程を見せる
+    if (page === "timeline") unavailableTimeline.refresh();
 }
+
+const unavailableTimeline = createUnavailableTimeline($("unavailableTimeline"));
 
 // 「有効」「無効」の表示
 function statusCell(isActive) {
@@ -121,6 +99,14 @@ function renderUsers() {
             adjust.addEventListener("click", () => openModal("points", user));
             actions.append(adjust);
         }
+        // 非番日程は一般ユーザーだけが登録する。無効のユーザーの日程も確認・削除できるようにする
+        if (user.role === "user") {
+            const unavailable = document.createElement("button");
+            unavailable.className = "unavailable-btn";
+            unavailable.textContent = "非番日程";
+            unavailable.addEventListener("click", () => openUnavailable(user));
+            actions.append(unavailable);
+        }
         // 管理者の有効・無効はマスター管理者が切り替えるので、一般ユーザーにだけボタンを出す
         if (user.role === "user") actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
         row.append(identity, login, points, status, actions); $("userTableBody").append(row);
@@ -160,7 +146,7 @@ function renderPeriods() {
         const row = document.createElement("tr");
         if (period.id === selectedPeriodId) row.className = "selected";
         const name = document.createElement("td"); name.textContent = period.name;
-        const range = document.createElement("td"); range.textContent = formatRange(period.start_dt, period.end_dt);
+        const range = document.createElement("td"); range.textContent = formatRange(period);
         const raffles = document.createElement("td"); raffles.textContent = `${period.raffles.length} 回`;
         const taskSets = document.createElement("td"); taskSets.textContent = `${period.task_sets.length} 件`;
         const actions = document.createElement("td"); actions.className = "align-right";
@@ -180,17 +166,17 @@ function renderPeriodDetail() {
     $("periodDetail").hidden = !period;
     if (!period) return;
     $("periodDetailTitle").textContent = period.name;
-    $("periodDetailRange").textContent = `申し込み期間: ${formatRange(period.start_dt, period.end_dt)}`;
+    $("periodDetailRange").textContent = `申し込み期間: ${formatRange(period)}`;
     const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
     $("raffleTableBody").replaceChildren(...period.raffles.map((raffle) => {
         const row = document.createElement("tr");
-        row.append(cell(formatRange(raffle.start_dt, raffle.end_dt)), cell(raffle.round_number), cell(formatDateTime(raffle.avail_dt)));
+        row.append(cell(formatRange(raffle)), cell(raffle.round_number), cell(formatDateTime(parseDateTime(raffle.avail_dt))));
         return row;
     }));
     $("raffleEmpty").classList.toggle("hidden", period.raffles.length > 0);
     $("taskSetTableBody").replaceChildren(...period.task_sets.map((taskSet) => {
         const row = document.createElement("tr");
-        row.append(cell(taskSet.task_name), cell(formatRange(taskSet.start_dt, taskSet.end_dt)), cell(`${taskSet.manpower_need} 人`));
+        row.append(cell(taskSet.task_name), cell(formatRange(taskSet)), cell(`${taskSet.manpower_need} 人`));
         return row;
     }));
     $("taskSetEmpty").classList.toggle("hidden", period.task_sets.length > 0);
@@ -321,12 +307,12 @@ function openModal(type, user = null) {
         }
         if (type === "raffle" && id === "end_dt") {
             const note = document.createElement("small");
-            note.textContent = `期間（${formatRange(period.start_dt, period.end_dt)}）の中で、ほかの抽選と重ならないようにします。終了日時のあとに最初に公開される drand の乱数を使います。`;
+            note.textContent = `期間（${formatRange(period)}）の中で、ほかの抽選と重ならないようにします。終了日時のあとに最初に公開される drand の乱数を使います。`;
             wrap.append(note);
         }
         if (type === "taskSet" && id === "start_dt") {
             const note = document.createElement("small");
-            note.textContent = `期間が終わったあと（${formatDateTime(period.end_dt)} 以降）に始まるようにします。`;
+            note.textContent = `期間が終わったあと（${formatDateTime(parseDateTime(period.end_dt))} 以降）に始まるようにします。`;
             wrap.append(note);
         }
         if (id === "end_dt") {
@@ -353,6 +339,65 @@ function openModal(type, user = null) {
 }
 
 function closeModal() { $("modalBackdrop").classList.add("hidden"); $("modalForm").reset(); }
+
+// ===== ユーザーの非番日程 =====
+// 日時の関数（parseDateTime、formatEntry、nowInJapan など）は /dates.js にある
+
+let unavailableUser = null;  // 非番日程を表示しているユーザー
+
+async function openUnavailable(user) {
+    unavailableUser = user;
+    $("unavailableTitle").textContent = `${user.name}（${user.login_id}）の非番日程`;
+    $("adminUnavailableList").replaceChildren();
+    $("unavailableBackdrop").classList.remove("hidden");
+    await loadUnavailable(user);
+}
+
+async function loadUnavailable(user) {
+    let entries;
+    try { entries = await api(`/api/users/${user.id}/unavailable`); }
+    catch (error) { toast(error.message, true); return; }
+    // 読み込みのあいだに別のユーザーを開いていたら、古い結果は表示しない
+    if (unavailableUser !== user) return;
+    const now = nowInJapan();
+    const list = $("adminUnavailableList");
+    list.replaceChildren();
+    for (const entry of entries) {
+        const item = document.createElement("li");
+        const start = parseDateTime(entry.start_dt);
+        const status = parseDateTime(entry.end_dt) <= now ? "終了" : start < now ? "進行中" : "";
+        if (status === "終了") item.className = "past";
+        const label = document.createElement("span");
+        label.className = "unavailable-label";
+        label.textContent = `${status ? `［${status}］` : ""}${formatEntry(entry)}`;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "deactivate-btn";
+        remove.textContent = "削除";
+        remove.addEventListener("click", () => deleteUnavailable(user, entry, label.textContent));
+        const actions = document.createElement("span");
+        actions.className = "unavailable-actions";
+        actions.append(remove);
+        item.append(label, actions);
+        list.append(item);
+    }
+    if (!entries.length) {
+        const item = document.createElement("li");
+        item.textContent = "登録された日程はありません。";
+        list.append(item);
+    }
+}
+
+async function deleteUnavailable(user, entry, label) {
+    if (!confirm(`${user.name} さんの次の非番日程を削除しますか？\n${label}\n削除すると元に戻せません。`)) return;
+    try {
+        await api(`/api/users/${user.id}/unavailable/${entry.id}`, { method: "DELETE" });
+        toast("非番日程を削除しました");
+    } catch (error) { toast(error.message, true); }
+    await loadUnavailable(user);
+}
+
+function closeUnavailable() { $("unavailableBackdrop").classList.add("hidden"); unavailableUser = null; }
 
 async function setUserActive(user, isActive) {
     if (!isActive && !confirm(`「${user.name}」を無効にしますか？\nこのユーザーはログインできなくなります。`)) return;
@@ -400,16 +445,20 @@ $("addAdminBtn").addEventListener("click", () => openModal("admin"));
 $("closeModal").addEventListener("click", closeModal);
 $("cancelModal").addEventListener("click", closeModal);
 $("modalBackdrop").addEventListener("click", (event) => { if (event.target === $("modalBackdrop")) closeModal(); });
+$("closeUnavailable").addEventListener("click", closeUnavailable);
+$("unavailableBackdrop").addEventListener("click", (event) => { if (event.target === $("unavailableBackdrop")) closeUnavailable(); });
 $("modalForm").addEventListener("submit", async (event) => {
     event.preventDefault(); $("saveModal").disabled = true; $("formError").textContent = "";
     const values = Object.fromEntries(new FormData(event.currentTarget));
     for (const key of ["points", "task_type_id", "manpower_need"]) {
         if (key in values) values[key] = Number(values[key]);
     }
-    // 日付と時刻を、タイムゾーンなしの日本時間 "2026-12-01T09:00:00" の形にまとめて送る
+    // 日付と時刻を、タイムゾーンなしの日本時間 "2026-12-01T09:00:00" の形にまとめて送る。
+    // 終了時刻の 23:59 は「その日の終わりまで」とみなし、次の日の 0:00 にする（dates.js の endForSaving）
     for (const key of ["start_dt", "end_dt"]) {
         if (!(`${key}_date` in values)) continue;
-        values[key] = toDateTimeValue(values[`${key}_date`], values[`${key}_time`], key === "end_dt");
+        const date = values[`${key}_date`], time = values[`${key}_time`];
+        values[key] = toDateTimeValue(key === "end_dt" ? endForSaving(date, time) : parseDateTime(`${date}T${time}:00`));
         delete values[`${key}_date`]; delete values[`${key}_time`];
     }
     // 理由はまだ保存しないので、サーバーには送らない（記録機能を作るときに送るようにする）
@@ -503,7 +552,7 @@ async function initialize() {
         }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
-        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(me.previous_login_dt) : "初めてのログインです";
+        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);

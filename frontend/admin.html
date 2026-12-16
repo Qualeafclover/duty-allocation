@@ -17,6 +17,7 @@
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
       <button class="nav-item" data-page="periods"><span class="nav-icon">◷</span>期間の管理</button>
+      <button class="nav-item" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</button>
       <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
       <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
@@ -104,6 +105,16 @@
         <div class="notice"><span>ⓘ</span><div><strong>登録した期間・抽選・任務は、変更も削除もできません</strong><p>登録する前に、日時をよく確かめてください。日時はすべて日本時間で、終了日時ちょうどは含みません（9:00〜12:00 と 12:00〜15:00 は重なりません）。受付の終了日時が過去の期間・抽選は登録できません。</p></div></div>
       </section>
 
+      <section class="page" id="page-timeline">
+        <div class="page-heading">
+          <div><p class="eyebrow">TIMELINE</p><h1>非番タイムライン</h1><p class="subheading">有効な一般ユーザー全員の非番の日時を、1 週間ずつ確認できます。</p></div>
+        </div>
+        <div class="content-card user-tools">
+          <div class="table-toolbar"><div><h2>メンバーの非番</h2><p>紫の棒が非番の時間です。マイページの「非番タイムライン」と同じ内容です。</p></div></div>
+          <div id="unavailableTimeline"></div>
+        </div>
+      </section>
+
       <section class="page" id="page-settings">
         <div class="page-heading">
           <div><p class="eyebrow">SETTINGS</p><h1>詳細設定</h1><p class="subheading">システム全体のルールを変更します。変更はすべてのユーザーにすぐ反映されます。</p></div>
@@ -168,7 +179,17 @@
       </form>
     </section>
   </div>
+  <!-- ユーザーの非番日程。管理者はルールの設定に関係なく、いつでも削除できる -->
+  <div class="modal-backdrop hidden" id="unavailableBackdrop">
+    <section class="modal wide-modal" role="dialog" aria-modal="true" aria-labelledby="unavailableTitle">
+      <div class="modal-header"><div><p class="eyebrow">UNAVAILABLE DATES</p><h2 id="unavailableTitle">非番日程</h2></div><button class="icon-btn" id="closeUnavailable" aria-label="閉じる">×</button></div>
+      <p class="modal-note">過去の日程も含めて表示します。管理者は「詳細設定」のルールに関係なく、いつでも削除できます。削除すると元に戻せません。</p>
+      <ul class="unavailable-list admin-unavailable-list" id="adminUnavailableList"></ul>
+    </section>
+  </div>
   <div class="toast hidden" id="toast" role="status"></div>
+  <script src="/dates.js"></script>
+  <script src="/timeline.js"></script>
   <script src="/admin.js"></script>
 </body>
 </html>

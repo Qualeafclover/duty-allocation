@@ -393,8 +393,9 @@ body {
     background: #e8ecf3;
 }
 
-/* 一覧表の「ポイント調整」「無効にする」「有効にする」ボタン */
+/* 一覧表の「ポイント調整」「非番日程」「無効にする」「有効にする」ボタン */
 .adjust-btn,
+.unavailable-btn,
 .deactivate-btn,
 .activate-btn {
     padding: 6px 10px;
@@ -404,13 +405,15 @@ body {
     cursor: pointer;
 }
 
-.adjust-btn {
+.adjust-btn,
+.unavailable-btn {
     margin-right: 6px;
     border: 1px solid #cbd8f4;
     color: var(--blue);
 }
 
-.adjust-btn:hover {
+.adjust-btn:hover,
+.unavailable-btn:hover {
     background: var(--blue-soft);
 }
 
@@ -1148,6 +1151,198 @@ tr.inactive .user-avatar {
     gap: 8px;
 }
 
+
+/* ===== 非番タイムライン（マイページと管理者画面） ===== */
+
+.timeline-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 14px 22px;
+}
+
+.timeline-week {
+    flex: 1 1 auto;
+    min-width: 200px;
+    text-align: center;
+    font-size: 14px;
+}
+
+/* 狭い画面では、表だけ横にスクロールする（ページ全体は横にはみ出さない） */
+.timeline-scroll {
+    margin: 0 22px;
+    overflow-x: auto;
+}
+
+.timeline {
+    min-width: 680px;
+    border: 1px solid var(--line);
+    border-radius: 10px;
+}
+
+.timeline-row {
+    display: flex;
+    border-top: 1px solid var(--line);
+}
+
+.timeline-row:first-child {
+    border-top: none;
+}
+
+.timeline-row.me {
+    background: var(--blue-soft);
+}
+
+.timeline-name {
+    display: flex;
+    flex: 0 0 140px;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-right: 1px solid var(--line);
+    font-size: 12px;
+    font-weight: 600;
+    overflow-wrap: anywhere;
+}
+
+.timeline-head .timeline-name {
+    color: var(--muted);
+    font-weight: 500;
+}
+
+.timeline-days {
+    display: grid;
+    flex: 1 1 auto;
+    grid-template-columns: repeat(7, 1fr);
+}
+
+.timeline-day {
+    padding: 8px 4px;
+    border-left: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 11px;
+    text-align: center;
+}
+
+.timeline-day:first-child {
+    border-left: none;
+}
+
+.timeline-day.saturday {
+    color: var(--blue);
+}
+
+.timeline-day.sunday {
+    color: var(--red);
+}
+
+.timeline-day.today {
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-weight: 700;
+}
+
+/* 1 人分の横棒を置く場所。背景の縦線で 1 日ずつ区切る */
+.timeline-track {
+    --lanes: 1;
+    position: relative;
+    flex: 1 1 auto;
+    min-height: calc(var(--lanes) * 26px + 10px);
+    background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+    background-size: calc(100% / 7) 100%;
+}
+
+.timeline-now {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    background: var(--red);
+    opacity: 0.6;
+}
+
+.timeline-bar {
+    --lane: 0;
+    position: absolute;
+    top: calc(5px + var(--lane) * 26px);
+    height: 22px;
+    min-width: 4px;
+    padding: 0 6px;
+    border: none;
+    border-radius: 6px;
+    background: var(--member-color, var(--purple));
+    color: white;
+    font: 500 10px var(--font);
+    text-align: left;
+    cursor: pointer;
+    overflow: hidden;
+}
+
+.timeline-bar:hover,
+.timeline-bar:focus-visible {
+    filter: brightness(0.85);
+}
+
+/* メンバーごとの棒の色。timeline.js で user_id を 8 で割った余りを data-color に入れる。
+   どの色も、白い文字が読める濃さ（コントラスト比 4.5 以上）にしている */
+.timeline-row[data-color="0"] { --member-color: #3269d8; }  /* 青 */
+.timeline-row[data-color="1"] { --member-color: #7558c9; }  /* 紫 */
+.timeline-row[data-color="2"] { --member-color: #1d7f5b; }  /* 緑 */
+.timeline-row[data-color="3"] { --member-color: #b45309; }  /* オレンジ */
+.timeline-row[data-color="4"] { --member-color: #0e7490; }  /* 青緑 */
+.timeline-row[data-color="5"] { --member-color: #a3367a; }  /* 赤紫 */
+.timeline-row[data-color="6"] { --member-color: #8a5a2b; }  /* 茶 */
+.timeline-row[data-color="7"] { --member-color: #556885; }  /* 灰青 */
+
+.timeline-bar.past {
+    opacity: 0.45;
+}
+
+.timeline-bar.continues-before {
+    border-top-left-radius: 0;
+    border-bottom-left-radius: 0;
+}
+
+.timeline-bar.continues-after {
+    border-top-right-radius: 0;
+    border-bottom-right-radius: 0;
+}
+
+.timeline-bar-text {
+    display: block;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+}
+
+.timeline-empty,
+.timeline-legend {
+    margin: 12px 22px 18px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+/* スマートフォンでは、週の表示を 1 行目に、ボタンを 2 行目に並べる */
+@media (max-width: 640px) {
+    .timeline-toolbar {
+        padding: 14px 16px;
+    }
+
+    .timeline-week {
+        flex-basis: 100%;
+        order: -1;
+    }
+
+    .timeline-toolbar button {
+        flex: 1 1 0;
+    }
+
+    .timeline-scroll {
+        margin: 0 16px;
+    }
+}
+
 .calendar-toolbar {
     display: flex;
     align-items: center;
@@ -1452,4 +1647,24 @@ tr.selected td {
     display: grid;
     grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
     gap: 8px;
+}
+
+/* ===== 管理者画面: ユーザーの非番日程 ===== */
+
+.wide-modal {
+    width: min(100%, 620px);
+}
+
+.modal-note {
+    margin: 0 0 12px;
+    color: var(--muted);
+    font-size: 12px;
+    line-height: 1.6;
+}
+
+/* モーダルの中では、左右の余白をモーダルの余白に任せる。長い一覧はモーダルの中でスクロールする */
+.admin-unavailable-list {
+    max-height: 60vh;
+    padding: 0;
+    overflow-y: auto;
 }
