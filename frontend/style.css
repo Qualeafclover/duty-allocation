@@ -1638,8 +1638,16 @@ tr.inactive .user-avatar {
 
 /* 抽選と任務の見出しは、表の区切りとして上に線を引く */
 .period-detail .table-toolbar + .table-toolbar,
+.period-detail .period-locked + .table-toolbar,
 .period-detail .table-scroll + .empty-state + .table-toolbar {
     border-top: 1px solid var(--line);
+}
+
+/* 始まった期間の「抽選と任務は追加できません」 */
+.period-locked {
+    margin: 12px 22px;
+    color: var(--muted);
+    font-size: 12px;
 }
 
 /* 「詳細」を表示している期間の行 */

@@ -104,14 +104,22 @@ def test_period_end_must_be_after_start(conn, now):
         conn, PeriodCreate(name="unit", start_dt=start, end_dt=start)))
 
 
-def test_period_that_has_ended_is_rejected(conn, now):
-    # 乱数がもう公開されていて、結果を先に知ったうえで作れてしまうため
-    assert_error(422, "終了日時が過去", lambda: create_period(
-        conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=2), end_dt=now)))
+@pytest.mark.parametrize("start_days, end_days", [
+    (-2, 0),    # 終わった期間
+    (-1, 1),    # 始まっている期間
+    (0, 1),     # ちょうど今始まる期間
+])
+def test_period_that_has_started_is_rejected(conn, now, start_days, end_days):
+    # 始まったあとは抽選と任務を追加できないので、始まる前にしか作れない
+    assert_error(422, "開始日時が過去", lambda: create_period(conn, PeriodCreate(
+        name="unit", start_dt=now + timedelta(days=start_days), end_dt=now + timedelta(days=end_days))))
 
 
-def test_period_that_has_started_but_not_ended_can_be_made(conn, now):
-    create_period(conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=1), end_dt=now + timedelta(days=1)))
+def started_period(conn, now):
+    """始まっている期間。画面と API からは作れないので、直接入れる（作ったあとに時間がたった場合と同じ）"""
+    return conn.execute(text(
+        "INSERT INTO period (name, start_dt, end_dt) VALUES ('unit-始まった期間', :start, :end) RETURNING *"),
+        {"start": now - timedelta(days=1), "end": now + timedelta(days=6)}).first()
 
 
 def test_datetime_with_timezone_is_rejected():
@@ -160,10 +168,16 @@ def test_raffles_in_other_periods_do_not_overlap(conn, period):
     create_raffle(conn, other, raffle(period, 0, 24))
 
 
-def test_raffle_that_has_ended_is_rejected(conn, now):
-    period_id = create_period(conn, PeriodCreate(name="unit", start_dt=now - timedelta(days=2), end_dt=now + timedelta(days=1)))
-    assert_error(422, "終了日時が過去", lambda: create_raffle(
-        conn, period_id, RaffleCreate(start_dt=now - timedelta(days=2), end_dt=now - timedelta(days=1))))
+def test_raffle_cannot_be_added_once_the_period_has_started(conn, now):
+    period = started_period(conn, now)
+    # 期間の中で、まだ始まっていない受付期間でも追加できない
+    assert_error(409, "すでに始まっている", lambda: create_raffle(
+        conn, period.id, RaffleCreate(start_dt=now + timedelta(days=1), end_dt=now + timedelta(days=2))))
+
+
+def test_task_set_cannot_be_added_once_the_period_has_started(conn, now, task_type):
+    period = started_period(conn, now)
+    assert_error(409, "すでに始まっている", lambda: create_task_set(conn, period.id, task_set(period, task_type)))
 
 
 def test_raffle_in_missing_period_is_404(conn, period):

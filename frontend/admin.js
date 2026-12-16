@@ -167,6 +167,11 @@ function renderPeriodDetail() {
     if (!period) return;
     $("periodDetailTitle").textContent = period.name;
     $("periodDetailRange").textContent = `申し込み期間: ${formatRange(period)}`;
+    // 期間が始まったら、抽選と任務は追加できない（サーバーでも断る）
+    const started = parseDateTime(period.start_dt) <= nowInJapan();
+    $("periodLocked").hidden = !started;
+    $("addRaffleBtn").hidden = started;
+    $("addTaskSetBtn").hidden = started;
     const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
     $("raffleTableBody").replaceChildren(...period.raffles.map((raffle) => {
         const row = document.createElement("tr");
@@ -331,9 +336,16 @@ function openModal(type, user = null) {
             note.textContent = `期間（${formatRange(period)}）の中で、ほかの抽選と重ならないようにします。終了日時のあとに最初に公開される drand の乱数を使います。`;
             wrap.append(note);
         }
+        if (type === "period" && id === "start_dt") {
+            const note = document.createElement("small");
+            note.textContent = "期間が始まると、抽選と任務は追加できなくなります。始まる前に、すべて登録してください。";
+            wrap.append(note);
+        }
         if (type === "taskSet" && id === "start_dt") {
             const note = document.createElement("small");
-            note.textContent = `期間が終わったあと（${formatDateTime(parseDateTime(period.end_dt))} 以降）に始まるようにします。`;
+            note.textContent = `期間が終わったあと（${formatDateTime(parseDateTime(period.end_dt))} 以降）に始まるようにします。`
+                + "期間が終わってから、最後の抽選の結果と強制割り当てが決まるまで少し時間がかかります。"
+                + "結果をメンバーに知らせる時間も考えて、期間の終わりの直後に始めるのはおすすめしません。";
             wrap.append(note);
         }
         if (id === "end_dt") {

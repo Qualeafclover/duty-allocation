@@ -112,12 +112,37 @@ def test_overlapping_raffle_shows_error(driver, db):
     assert count["count"] == 1
 
 
-def test_period_that_has_ended_shows_error(driver, db):
+def test_period_that_has_started_shows_error(driver, db):
+    # 期間は、これから始まるものだけ登録できる（始まると抽選と任務を追加できないため）
     wait = open_admin(driver)
     name, now = unique("E2E 期間"), now_in_db(db)
-    add_period(driver, wait, name, now - timedelta(days=7), now - timedelta(days=1))
-    assert "終了日時が過去" in form_error(driver, wait)
+    add_period(driver, wait, name, now - timedelta(days=1), now + timedelta(days=6))
+    assert "開始日時が過去" in form_error(driver, wait)
     assert period_in_db(db, name) is None
+
+
+def test_started_period_cannot_get_raffles_or_tasks(driver, db):
+    # 画面からは作れないので、データベースに直接入れる（作ったあとに時間がたって始まった期間と同じ）
+    name, now = unique("E2E 始まった期間"), now_in_db(db)
+    db.execute("INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s)",
+               (name, now - timedelta(days=1), now + timedelta(days=6)))
+    wait = open_admin(driver)
+    show_page(driver, wait, "periods")
+    wait_for_row(driver, wait, "periodTableBody", name).find_element(By.CLASS_NAME, "detail-btn").click()
+    wait.until(lambda d: d.find_element(By.ID, "periodDetailTitle").text == name)
+    assert driver.find_element(By.ID, "periodLocked").is_displayed()
+    assert not driver.find_element(By.ID, "addRaffleBtn").is_displayed()
+    assert not driver.find_element(By.ID, "addTaskSetBtn").is_displayed()
+
+
+def test_period_that_has_not_started_can_get_raffles_and_tasks(driver, db):
+    wait = open_admin(driver)
+    name, start = unique("E2E 期間"), days_later(db, 10)
+    add_period(driver, wait, name, start, start + timedelta(days=7))
+    wait.until(lambda d: d.find_element(By.ID, "periodDetailTitle").text == name)
+    assert not driver.find_element(By.ID, "periodLocked").is_displayed()
+    assert driver.find_element(By.ID, "addRaffleBtn").is_displayed()
+    assert driver.find_element(By.ID, "addTaskSetBtn").is_displayed()
 
 
 def test_task_before_the_period_ends_shows_error(driver, db, make_task):

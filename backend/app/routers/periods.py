@@ -1,5 +1,6 @@
 """期間（period）と、その中の抽選（raffle）・任務（task_set）の一覧と作成。管理者（マスター管理者も）だけが使う。
-変更・削除は作らない（docs/database.md: 管理者は間違えないものとして、取り消しの仕組みは作らない）"""
+変更・削除は作らない（docs/database.md: 管理者は間違えないものとして、取り消しの仕組みは作らない）。
+期間が始まったあとは、抽選も任務も追加できない（docs/database.md の「期間が始まったら変えない」）"""
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, HTTPException
@@ -76,10 +77,15 @@ def check_range(body):
         raise HTTPException(status_code=422, detail="終了日時は開始日時より後にしてください")
 
 
-def check_not_ended(conn, end_dt):
-    """終了日時が過去なら断る。使う drand の乱数がもう公開されていて、結果を先に知ったうえで作れてしまうため"""
-    if end_dt <= conn.execute(text("SELECT LOCALTIMESTAMP")).scalar():
-        raise HTTPException(status_code=422, detail="終了日時が過去です。終了日時を現在より後にしてください")
+def has_started(conn, start_dt):
+    return start_dt <= conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+
+
+def check_period_not_started(conn, period, what):
+    """期間が始まったあとは、抽選と任務を追加できない。応募を受け付け始めてから足すと、
+    どの抽選にも入らない任務ができたり、応募の様子を見てから抽選や任務を足せたりしてしまうため"""
+    if has_started(conn, period.start_dt):
+        raise HTTPException(status_code=409, detail=f"この期間はすでに始まっているので、{what}は追加できません")
 
 
 def get_period(conn, period_id, lock=False):
@@ -99,7 +105,13 @@ def create_period(conn, body):
     if not name:
         raise HTTPException(status_code=422, detail="期間の名前を入力してください")
     check_range(body)
-    check_not_ended(conn, body.end_dt)
+    # 期間は、始まる前にしか作れない（始まると抽選と任務を追加できないため）。
+    # 始まる前なら、使う drand の乱数（end_dt のあとに公開される）も、まだ誰にも分からない
+    if has_started(conn, body.start_dt):
+        raise HTTPException(
+            status_code=422,
+            detail="開始日時が過去です。期間は、これから始まるように登録してください（始まったあとは、抽選と任務を追加できないため）",
+        )
     # 期間の終わりの強制割り当てのタイブレークに使う乱数。期間の end_dt のあとに公開されるラウンド
     rand_source_id = insert_rand_source(conn, body.end_dt)
     return conn.execute(
@@ -112,8 +124,8 @@ def create_period(conn, body):
 def create_raffle(conn, period_id, body):
     # 同じ期間に同時に 2 件作られても、どちらも重なりの確認を通ってしまわないよう、期間の行をロックする
     period = get_period(conn, period_id, lock=True)
+    check_period_not_started(conn, period, "抽選")
     check_range(body)
-    check_not_ended(conn, body.end_dt)
     if body.start_dt < period.start_dt or body.end_dt > period.end_dt:
         raise HTTPException(
             status_code=422,
@@ -142,6 +154,7 @@ def create_raffle(conn, period_id, body):
 
 def create_task_set(conn, period_id, body):
     period = get_period(conn, period_id)
+    check_period_not_started(conn, period, "任務")
     task_type = conn.execute(
         text("SELECT is_active FROM task_type WHERE id = :id"), {"id": body.task_type_id}
     ).first()
