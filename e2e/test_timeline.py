@@ -150,3 +150,24 @@ def test_timeline_api_checks(driver, db, make_user):
     assert assert_status("/api/unavailable/timeline?start=2030-06-10T00:00:00&end=2030-06-03T00:00:00", 422)
     assert assert_status("/api/unavailable/timeline?start=2030-06-01T00:00:00&end=2030-08-01T00:00:00", 422)
     assert assert_status("/api/unavailable/timeline?start=2030-06-03T00:00:00%2B09:00&end=2030-06-10T00:00:00", 422)
+
+
+def bar_colors(driver, db, login_id):
+    return {bar.value_of_css_property("background-color")
+            for bar in row(driver, db, login_id).find_elements(By.CLASS_NAME, "timeline-bar")}
+
+
+def test_each_member_has_own_color(driver, db, make_user):
+    # 続けて作ったユーザーは ID が続くので、違う色になる。同じ人の棒は、どれも同じ色
+    me, other = make_user(), make_user()
+    start = monday(now_in_db(db)) + timedelta(days=2)
+    insert_entry(db, me, start + timedelta(hours=9), start + timedelta(hours=10))
+    insert_entry(db, me, start + timedelta(days=1, hours=9), start + timedelta(days=1, hours=10))
+    insert_entry(db, other, start + timedelta(hours=9), start + timedelta(hours=10))
+    wait = open_timeline(driver, me)
+    wait.until(lambda d: len(bar_titles(d, db, me)) == 2 and len(bar_titles(d, db, other)) == 1)
+
+    mine, theirs = bar_colors(driver, db, me), bar_colors(driver, db, other)
+    assert len(mine) == 1
+    assert mine != theirs
+

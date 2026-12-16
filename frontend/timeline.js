@@ -7,6 +7,8 @@
     const DAY = 24 * 60 * 60 * 1000;
     const WEEK = 7 * DAY;
     const WEEKDAYS = ["日", "月", "火", "水", "木", "金", "土"];
+    // メンバーごとの棒の色の数（style.css の .timeline-row[data-color] と合わせる）
+    const MEMBER_COLORS = 8;
 
     const parse = (value) => new Date(`${value.slice(0, 19)}Z`);
     const toValue = (date) => date.toISOString().slice(0, 19);
@@ -96,6 +98,8 @@
             for (const member of ordered) {
                 const row = element("div", "timeline-row");
                 row.dataset.userId = member.id;
+                // ID で色を決めるので、同じ人は週や画面が変わっても同じ色。ID が続く人どうしは違う色になる
+                row.dataset.color = member.id % MEMBER_COLORS;
                 const name = element("div", "timeline-name", member.name);
                 if (member.id === meId) {
                     row.classList.add("me");

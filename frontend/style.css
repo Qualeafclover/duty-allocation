@@ -1271,7 +1271,7 @@ tr.inactive .user-avatar {
     padding: 0 6px;
     border: none;
     border-radius: 6px;
-    background: var(--purple);
+    background: var(--member-color, var(--purple));
     color: white;
     font: 500 10px var(--font);
     text-align: left;
@@ -1281,8 +1281,19 @@ tr.inactive .user-avatar {
 
 .timeline-bar:hover,
 .timeline-bar:focus-visible {
-    background: var(--blue-dark);
+    filter: brightness(0.85);
 }
+
+/* メンバーごとの棒の色。timeline.js で user_id を 8 で割った余りを data-color に入れる。
+   どの色も、白い文字が読める濃さ（コントラスト比 4.5 以上）にしている */
+.timeline-row[data-color="0"] { --member-color: #3269d8; }  /* 青 */
+.timeline-row[data-color="1"] { --member-color: #7558c9; }  /* 紫 */
+.timeline-row[data-color="2"] { --member-color: #1d7f5b; }  /* 緑 */
+.timeline-row[data-color="3"] { --member-color: #b45309; }  /* オレンジ */
+.timeline-row[data-color="4"] { --member-color: #0e7490; }  /* 青緑 */
+.timeline-row[data-color="5"] { --member-color: #a3367a; }  /* 赤紫 */
+.timeline-row[data-color="6"] { --member-color: #8a5a2b; }  /* 茶 */
+.timeline-row[data-color="7"] { --member-color: #556885; }  /* 灰青 */
 
 .timeline-bar.past {
     opacity: 0.45;
