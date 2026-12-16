@@ -86,8 +86,9 @@ def check_no_overlap(conn, user_id, body, editing):
 
 
 def lock_user(conn, user_id):
-    """同じユーザーの日程の登録・変更を 1 件ずつ処理させる。同時に送られた 2 件が、
-    どちらも重なりの確認を通って保存されてしまわないようにする"""
+    """同じユーザーの日程の登録・変更・削除を 1 件ずつ処理させる。同時に送られた 2 件が、
+    どちらも重なりの確認を通って保存されてしまわないようにする。
+    削除もここで待たせる。変更の途中で日程が消えると、変更する行がなくなってエラー（500）になるため"""
     conn.execute(text("SELECT 1 FROM users WHERE id = :id FOR UPDATE"), {"id": user_id})
 
 
@@ -149,6 +150,7 @@ def update_unavailable(
 def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default=None)):
     user = require_user(session)
     with engine.begin() as conn:
+        lock_user(conn, user.id)
         entry = conn.execute(
             text("SELECT start_dt FROM unavailable WHERE id = :id AND user_id = :user_id FOR UPDATE"),
             {"id": unavailable_id, "user_id": user.id},
@@ -190,5 +192,7 @@ def admin_delete_unavailable(conn, user_id, unavailable_id):
 def remove_user_unavailable(user_id: int, unavailable_id: int, session: str | None = Cookie(default=None)):
     require_admin(session)
     with engine.begin() as conn:
+        # ユーザー本人の変更と同時に削除しないよう、本人の登録・変更・削除と同じ順番待ちに並ぶ
+        lock_user(conn, user_id)
         if not admin_delete_unavailable(conn, user_id, unavailable_id):
             raise HTTPException(status_code=404, detail="日程が見つかりません")

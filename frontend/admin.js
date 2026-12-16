@@ -29,14 +29,6 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/01 09:00" の形にする。
-// ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
-function formatDateTime(value) {
-    return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
-        timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-    });
-}
-
 const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
@@ -253,18 +245,7 @@ function openModal(type, user = null) {
 function closeModal() { $("modalBackdrop").classList.add("hidden"); $("modalForm").reset(); }
 
 // ===== ユーザーの非番日程 =====
-// 日時はタイムゾーンなしの日本時間（"2026-12-01T09:00:00"）。ブラウザーのタイムゾーンでずれないよう、
-// マイページと同じく「UTC の Date」として読み、UTC のまま表示する
-// 表示は上の formatDateTime を使う
-const parseDateTime = (value) => new Date(`${value.slice(0, 19)}Z`);
-// 今の日本時間（過去の日程に印を付けるため）
-const nowInJapan = () => parseDateTime(new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" }).replace(" ", "T"));
-// マイページと同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる（"2026-12-01T23:59:00" の形で返す）
-function endForDisplay(value) {
-    const end = parseDateTime(value);
-    if (end.getUTCHours() !== 0 || end.getUTCMinutes() !== 0) return value;
-    return new Date(end.getTime() - 60 * 1000).toISOString().slice(0, 19);
-}
+// 日時の関数（parseDateTime、formatEntry、nowInJapan など）は /dates.js にある
 
 let unavailableUser = null;  // 非番日程を表示しているユーザー
 
@@ -292,7 +273,7 @@ async function loadUnavailable(user) {
         if (status === "終了") item.className = "past";
         const label = document.createElement("span");
         label.className = "unavailable-label";
-        label.textContent = `${status ? `［${status}］` : ""}${formatDateTime(entry.start_dt)} 〜 ${formatDateTime(endForDisplay(entry.end_dt))}${entry.details ? `　${entry.details}` : ""}`;
+        label.textContent = `${status ? `［${status}］` : ""}${formatEntry(entry)}`;
         const remove = document.createElement("button");
         remove.type = "button";
         remove.className = "deactivate-btn";
@@ -456,7 +437,7 @@ async function initialize() {
         }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
-        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(me.previous_login_dt) : "初めてのログインです";
+        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);
