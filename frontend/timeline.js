@@ -2,7 +2,9 @@
 // 1 週間（月曜〜日曜）ずつ、メンバーごとの行に非番の時間を横棒で表示する。
 //
 // 日時はタイムゾーンなしの日本時間（"2026-12-14T09:00:00"）でやり取りする。ブラウザーのタイムゾーンで
-// ずれないよう、ほかの画面と同じく「UTC の Date」として読み、計算や表示にも UTC 用のメソッドだけを使う
+// ずれないよう、ほかの画面と同じく「UTC の Date」として読み、計算や表示にも UTC 用のメソッドだけを使う。
+// 日時の関数（parseDateTime、toDateTimeValue、nowInJapan、endForDisplay）は /dates.js にあるので、
+// このファイルより先に読み込む
 (() => {
     const DAY = 24 * 60 * 60 * 1000;
     const WEEK = 7 * DAY;
@@ -10,16 +12,9 @@
     // メンバーごとの棒の色の数（style.css の .timeline-row[data-color] と合わせる）
     const MEMBER_COLORS = 8;
 
-    const parse = (value) => new Date(`${value.slice(0, 19)}Z`);
-    const toValue = (date) => date.toISOString().slice(0, 19);
     const pad = (number) => String(number).padStart(2, "0");
     const dayLabel = (date) => `${date.getUTCMonth() + 1}/${date.getUTCDate()}（${WEEKDAYS[date.getUTCDay()]}）`;
     const timeLabel = (date) => `${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}`;
-
-    function nowInJapan() {
-        // sv-SE（スウェーデン語）の書式は "2026-12-01 21:00:00" になるので、そのまま読める
-        return parse(new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" }).replace(" ", "T"));
-    }
 
     // その日を含む週の月曜日の 0:00
     function weekStart(date) {
@@ -27,9 +22,11 @@
         return new Date(day.getTime() - ((day.getUTCDay() + 6) % 7) * DAY);
     }
 
-    // 画面と同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる
-    function rangeLabel(start, end) {
-        const shownEnd = end.getUTCHours() === 0 && end.getUTCMinutes() === 0 ? new Date(end.getTime() - 60 * 1000) : end;
+    // 日程（start_dt、end_dt を持つ）→ "12/14（月） 09:00 〜 12:00"（日をまたぐときは終わりの日付も）。
+    // ほかの画面と同じく、0:00 で終わる日程は前の日の 23:59 までとして見せる
+    function rangeLabel(entry) {
+        const start = parseDateTime(entry.start_dt);
+        const shownEnd = endForDisplay(entry);
         const sameDay = start.toISOString().slice(0, 10) === shownEnd.toISOString().slice(0, 10);
         return `${dayLabel(start)} ${timeLabel(start)} 〜 ${sameDay ? "" : `${dayLabel(shownEnd)} `}${timeLabel(shownEnd)}`;
     }
@@ -114,13 +111,13 @@
                 }
                 const own = stack(entries
                     .filter((entry) => entry.user_id === member.id)
-                    .map((entry) => ({ ...entry, start: parse(entry.start_dt), end: parse(entry.end_dt) })));
+                    .map((entry) => ({ ...entry, start: parseDateTime(entry.start_dt), end: parseDateTime(entry.end_dt) })));
                 const lanes = Math.max(1, ...own.map((entry) => entry.lane + 1));
                 track.style.setProperty("--lanes", lanes);
                 for (const entry of own) {
                     const from = Math.max(entry.start, start);
                     const to = Math.min(entry.end, end);
-                    const text = `${member.name}: ${rangeLabel(entry.start, entry.end)}${entry.details ? `\n${entry.details}` : ""}`;
+                    const text = `${member.name}: ${rangeLabel(entry)}${entry.details ? `\n${entry.details}` : ""}`;
                     const bar = element("button", "timeline-bar");
                     bar.type = "button";
                     if (entry.end <= now) bar.classList.add("past");
@@ -132,8 +129,8 @@
                     bar.style.setProperty("--lane", entry.lane);
                     bar.title = text;
                     bar.setAttribute("aria-label", text);
-                    bar.append(element("span", "timeline-bar-text", entry.details || rangeLabel(entry.start, entry.end)));
-                    // スマートフォンでは title が出ないので、押したら下に表示する
+                    bar.append(element("span", "timeline-bar-text", entry.details || rangeLabel(entry)));
+                    // スマートフォンでは title が出ないので、押したら表の上のメッセージ欄に表示する
                     bar.addEventListener("click", () => { message.textContent = text; message.className = "form-message"; message.hidden = false; });
                     track.append(bar);
                 }
@@ -147,7 +144,7 @@
         async function refresh() {
             const current = ++request;
             const end = new Date(start.getTime() + WEEK);
-            const params = new URLSearchParams({ start: toValue(start), end: toValue(end) });
+            const params = new URLSearchParams({ start: toDateTimeValue(start), end: toDateTimeValue(end) });
             let response;
             try {
                 response = await fetch(`/api/unavailable/timeline?${params}`);
