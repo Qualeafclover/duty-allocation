@@ -77,25 +77,26 @@ CREATE TABLE task_type (
     is_active BOOLEAN NOT NULL DEFAULT true
 );
 
--- 申し込みの期間。中に抽選（raffle）が 1 回以上ある。task_set は期間が終わったあとに始まる
+-- 申し込みの期間。中に抽選（raffle）がある（なくてもよい。なければ、期間終了後にすべての枠を可能な限り強制的に割り当てる）。
+-- task_set は期間が終わったあとに始まる
 CREATE TABLE period (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
-    -- 申し込みの期間。この間は辞退できる。end_dt に、埋まらなかった枠を強制的に割り当てる
+    -- 申し込みの期間。この間は辞退できる。end_dt のあと（最後の抽選の結果が出てから）、埋まらなかった枠を可能な限り強制的に割り当てる
     start_dt TIMESTAMP NOT NULL,
     end_dt TIMESTAMP NOT NULL,
-    -- 期間の終わりに、埋まらなかった枠を強制的に割り当てるときのタイブレークに使う乱数
+    -- 期間終了後に、埋まらなかった枠を強制的に割り当てるときのタイブレークに使う乱数
     rand_source_id INTEGER REFERENCES rand_source(id)
 );
 
--- 抽選。期間の中に 1 回以上あり、回数は管理者が決める。同じ期間の抽選どうしは重ならない
+-- 抽選。期間の中に何回あるかは管理者が決める（0 回でもよい）。同じ期間の抽選どうしは重ならない
 CREATE TABLE raffle (
     id SERIAL PRIMARY KEY,
     period_id INTEGER NOT NULL REFERENCES period(id),
     -- 応募を受け付ける期間。end_dt のあと、rand_source の乱数で、この抽選のすべての task_set の当選者を決める
-    start_dt TIMESTAMP,
-    end_dt TIMESTAMP,
-    -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに決める
+    start_dt TIMESTAMP NOT NULL,
+    end_dt TIMESTAMP NOT NULL,
+    -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに自動で決める（end_dt のあとに最初に公開されるラウンド）
     rand_source_id INTEGER REFERENCES rand_source(id)
 );
 

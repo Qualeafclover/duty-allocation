@@ -34,14 +34,18 @@ function endForSaving(dateValue, timeValue) {
     const end = parseDateTime(`${dateValue}T${timeValue}:00`);
     return timeValue === "23:59" ? new Date(end.getTime() + ONE_MINUTE) : end;
 }
-// 非番の日程（start_dt、end_dt を持つ）の、画面に出す終了日時
+// start_dt、end_dt を持つもの（非番の日程、期間、抽選、任務）の、画面に出す終了日時
 function endForDisplay(entry) {
     const end = parseDateTime(entry.end_dt);
     return end.getUTCHours() === 0 && end.getUTCMinutes() === 0 ? new Date(end.getTime() - ONE_MINUTE) : end;
 }
 
+// start_dt、end_dt を持つもの → "2026/12/01 09:00 〜 2026/12/01 23:59"
+function formatRange(entry) {
+    return `${formatDateTime(parseDateTime(entry.start_dt))} 〜 ${formatDateTime(endForDisplay(entry))}`;
+}
+
 // 非番の日程 → "2026/12/01 09:00 〜 2026/12/01 23:59　メモ"（メモがなければ日時だけ）
 function formatEntry(entry) {
-    const range = `${formatDateTime(parseDateTime(entry.start_dt))} 〜 ${formatDateTime(endForDisplay(entry))}`;
-    return entry.details ? `${range}　${entry.details}` : range;
+    return entry.details ? `${formatRange(entry)}　${entry.details}` : formatRange(entry);
 }

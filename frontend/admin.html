@@ -16,6 +16,7 @@
       <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>ダッシュボード</button>
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
+      <button class="nav-item" data-page="periods"><span class="nav-icon">◷</span>期間の管理</button>
       <button class="nav-item" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</button>
       <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
@@ -52,6 +53,7 @@
         <div class="menu-grid">
           <button class="menu-card" data-go="users"><div class="menu-card-icon blue">♙</div><div><h3>ユーザー管理</h3><p>ユーザーの登録・一覧確認・ポイントの調整・有効/無効の切り替えを行います。</p><span class="card-link">ユーザー管理を開く <b>→</b></span></div></button>
           <button class="menu-card" data-go="tasks"><div class="menu-card-icon purple">☷</div><div><h3>任務種類の管理</h3><p>任務の一覧確認・新規追加・有効/無効の切り替えを行います。</p><span class="card-link">任務管理を開く <b>→</b></span></div></button>
+          <button class="menu-card" data-go="periods"><div class="menu-card-icon green">◷</div><div><h3>期間の管理</h3><p>申し込みの期間と、その中の抽選・任務を登録します。</p><span class="card-link">期間の管理を開く <b>→</b></span></div></button>
         </div>
         <div class="notice"><span>ⓘ</span><div><strong>管理者向けの操作</strong><p>ユーザーと任務は削除せず、無効にします。無効のユーザーはログインできず、無効の任務は割り当てに使われません。</p></div></div>
       </section>
@@ -78,6 +80,30 @@
           <div class="table-scroll"><table><thead><tr><th>任務名</th><th>ポイント</th><th>状態</th><th class="align-right">操作</th></tr></thead><tbody id="taskTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskEmpty"><div>☷</div><strong>任務が見つかりません</strong><p>検索条件を変更するか、新しい任務を追加してください。</p></div>
         </div>
+      </section>
+
+      <section class="page" id="page-periods">
+        <div class="page-heading">
+          <div><p class="eyebrow">PERIOD MANAGEMENT</p><h1>期間の管理</h1><p class="subheading">申し込みの期間と、その中の抽選・任務を登録します。抽選は、受付が終わったあとにシステムが自動で行います。</p></div>
+          <button class="primary-btn" id="addPeriodBtn">＋ 期間を追加</button>
+        </div>
+        <div class="content-card">
+          <div class="table-toolbar"><div><h2>期間一覧</h2><p><span id="periodTableCount">0</span> 件の期間。「詳細」で、その期間の抽選と任務を表示します。</p></div></div>
+          <div class="table-scroll"><table><thead><tr><th>期間名</th><th>申し込み期間</th><th>抽選</th><th>任務</th><th class="align-right">操作</th></tr></thead><tbody id="periodTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="periodEmpty"><div>◷</div><strong>期間がありません</strong><p>「期間を追加」から、申し込みの期間を登録してください。</p></div>
+        </div>
+        <!-- 「詳細」を押した期間の、抽選と任務 -->
+        <div class="content-card period-detail" id="periodDetail" hidden>
+          <div class="table-toolbar"><div><h2 id="periodDetailTitle"></h2><p id="periodDetailRange"></p></div></div>
+          <p class="period-locked" id="periodLocked" hidden>この期間はすでに始まっているので、抽選と任務は追加できません。</p>
+          <div class="table-toolbar"><div><h2>抽選</h2><p>受付の終了後に公開される drand の乱数で、当選者を決めます。使う乱数は登録したときに自動で決まります。</p></div><button class="primary-btn" id="addRaffleBtn">＋ 抽選を追加</button></div>
+          <div class="table-scroll"><table><thead><tr><th>受付期間</th><th>drand のラウンド</th><th>乱数の公開日時</th></tr></thead><tbody id="raffleTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="raffleEmpty"><div>◷</div><strong>抽選がありません</strong><p>抽選では、応募した人の中から当選者を決めます。期間終了後、すべての任務は可能な限りポイントの少ない人へ割り当てます。</p></div>
+          <div class="table-toolbar"><div><h2>任務</h2><p>期間が終わったあとに行う任務です。</p></div><button class="primary-btn" id="addTaskSetBtn">＋ 任務を追加</button></div>
+          <div class="table-scroll"><table><thead><tr><th>任務</th><th>日時</th><th>必要な人数</th></tr></thead><tbody id="taskSetTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="taskSetEmpty"><div>☷</div><strong>任務がありません</strong><p>この期間で申し込みを受け付ける任務を登録してください。</p></div>
+        </div>
+        <div class="notice"><span>ⓘ</span><div><strong>登録した期間・抽選・任務は、変更も削除もできません</strong><p>登録する前に、日時をよく確かめてください。日時はすべて日本時間で、終了日時ちょうどは含みません（9:00〜12:00 と 12:00〜15:00 は重なりません）。期間は、これから始まるものだけ登録できます。期間が始まると、その期間の抽選と任務は追加できなくなるので、始まる前にすべて登録してください。</p></div></div>
       </section>
 
       <section class="page" id="page-timeline">
