@@ -29,14 +29,6 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-// タイムゾーンなしの日本時間（"2026-12-01T09:00:00"）を "2026/12/01 09:00" の形にする。
-// ブラウザーのタイムゾーンで読まないよう、UTC として読んで UTC のまま表示する（home.html の parseDateTime と同じ考え方）
-function formatDateTime(value) {
-    return new Date(`${value.slice(0, 19)}Z`).toLocaleString("ja-JP", {
-        timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-    });
-}
-
 const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
@@ -104,6 +96,14 @@ function renderUsers() {
             adjust.textContent = "ポイント調整";
             adjust.addEventListener("click", () => openModal("points", user));
             actions.append(adjust);
+        }
+        // 非番日程は一般ユーザーだけが登録する。無効のユーザーの日程も確認・削除できるようにする
+        if (user.role === "user") {
+            const unavailable = document.createElement("button");
+            unavailable.className = "unavailable-btn";
+            unavailable.textContent = "非番日程";
+            unavailable.addEventListener("click", () => openUnavailable(user));
+            actions.append(unavailable);
         }
         // 管理者の有効・無効はマスター管理者が切り替えるので、一般ユーザーにだけボタンを出す
         if (user.role === "user") actions.append(toggleButton(user.is_active, () => setUserActive(user, !user.is_active)));
@@ -248,6 +248,65 @@ function openModal(type, user = null) {
 
 function closeModal() { $("modalBackdrop").classList.add("hidden"); $("modalForm").reset(); }
 
+// ===== ユーザーの非番日程 =====
+// 日時の関数（parseDateTime、formatEntry、nowInJapan など）は /dates.js にある
+
+let unavailableUser = null;  // 非番日程を表示しているユーザー
+
+async function openUnavailable(user) {
+    unavailableUser = user;
+    $("unavailableTitle").textContent = `${user.name}（${user.login_id}）の非番日程`;
+    $("adminUnavailableList").replaceChildren();
+    $("unavailableBackdrop").classList.remove("hidden");
+    await loadUnavailable(user);
+}
+
+async function loadUnavailable(user) {
+    let entries;
+    try { entries = await api(`/api/users/${user.id}/unavailable`); }
+    catch (error) { toast(error.message, true); return; }
+    // 読み込みのあいだに別のユーザーを開いていたら、古い結果は表示しない
+    if (unavailableUser !== user) return;
+    const now = nowInJapan();
+    const list = $("adminUnavailableList");
+    list.replaceChildren();
+    for (const entry of entries) {
+        const item = document.createElement("li");
+        const start = parseDateTime(entry.start_dt);
+        const status = parseDateTime(entry.end_dt) <= now ? "終了" : start < now ? "進行中" : "";
+        if (status === "終了") item.className = "past";
+        const label = document.createElement("span");
+        label.className = "unavailable-label";
+        label.textContent = `${status ? `［${status}］` : ""}${formatEntry(entry)}`;
+        const remove = document.createElement("button");
+        remove.type = "button";
+        remove.className = "deactivate-btn";
+        remove.textContent = "削除";
+        remove.addEventListener("click", () => deleteUnavailable(user, entry, label.textContent));
+        const actions = document.createElement("span");
+        actions.className = "unavailable-actions";
+        actions.append(remove);
+        item.append(label, actions);
+        list.append(item);
+    }
+    if (!entries.length) {
+        const item = document.createElement("li");
+        item.textContent = "登録された日程はありません。";
+        list.append(item);
+    }
+}
+
+async function deleteUnavailable(user, entry, label) {
+    if (!confirm(`${user.name} さんの次の非番日程を削除しますか？\n${label}\n削除すると元に戻せません。`)) return;
+    try {
+        await api(`/api/users/${user.id}/unavailable/${entry.id}`, { method: "DELETE" });
+        toast("非番日程を削除しました");
+    } catch (error) { toast(error.message, true); }
+    await loadUnavailable(user);
+}
+
+function closeUnavailable() { $("unavailableBackdrop").classList.add("hidden"); unavailableUser = null; }
+
 async function setUserActive(user, isActive) {
     if (!isActive && !confirm(`「${user.name}」を無効にしますか？\nこのユーザーはログインできなくなります。`)) return;
     try {
@@ -291,6 +350,8 @@ $("addAdminBtn").addEventListener("click", () => openModal("admin"));
 $("closeModal").addEventListener("click", closeModal);
 $("cancelModal").addEventListener("click", closeModal);
 $("modalBackdrop").addEventListener("click", (event) => { if (event.target === $("modalBackdrop")) closeModal(); });
+$("closeUnavailable").addEventListener("click", closeUnavailable);
+$("unavailableBackdrop").addEventListener("click", (event) => { if (event.target === $("unavailableBackdrop")) closeUnavailable(); });
 $("modalForm").addEventListener("submit", async (event) => {
     event.preventDefault(); $("saveModal").disabled = true; $("formError").textContent = "";
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -380,7 +441,7 @@ async function initialize() {
         }
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
-        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(me.previous_login_dt) : "初めてのログインです";
+        $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
         $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);
