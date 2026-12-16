@@ -7,7 +7,9 @@ from fastapi import HTTPException
 from pydantic import ValidationError
 from sqlalchemy import text
 
-from app.routers.unavailable import UnavailableCreate, check_can_delete, check_unavailable, check_unavailable_rules
+from app.routers.unavailable import (
+    UnavailableCreate, admin_delete_unavailable, check_can_delete, check_unavailable, check_unavailable_rules,
+)
 
 # 日時はタイムゾーンなしの日本時間
 START = datetime(2030, 6, 3, 9, 0)
@@ -224,3 +226,43 @@ def test_rules_are_independent(conn, user_id, now):
     # 過去だけオフ: 重なりはまだ断る
     set_rules(conn, past=False)
     assert rejected(conn, user_id, entry(day + timedelta(hours=1), day + timedelta(hours=4))).status_code == 409
+
+
+# --- 管理者による削除（ルールに関係なく、いつでも削除できる） ---
+
+def count_entries(conn, user_id):
+    return conn.execute(text("SELECT count(*) FROM unavailable WHERE user_id = :id"), {"id": user_id}).scalar()
+
+
+@pytest.mark.parametrize("start_offset, end_offset", [
+    (timedelta(days=-2), timedelta(days=-1)),   # 終わった日程
+    (timedelta(hours=-1), timedelta(hours=1)),  # 始まっている日程
+    (timedelta(days=1), timedelta(days=2)),     # これからの日程
+])
+def test_admin_can_delete_any_entry_while_past_rule_is_on(conn, user_id, now, start_offset, end_offset):
+    target = insert(conn, user_id, now + start_offset, now + end_offset)
+    # ユーザー本人は、過去にかかる日程を削除できない
+    if start_offset < timedelta(0):
+        with pytest.raises(HTTPException):
+            check_can_delete(conn, target)
+    assert admin_delete_unavailable(conn, user_id, target.id)
+    assert count_entries(conn, user_id) == 0
+
+
+def test_admin_delete_removes_only_that_entry(conn, user_id, now):
+    keep = insert(conn, user_id, now + timedelta(days=1), now + timedelta(days=2))
+    target = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
+    assert admin_delete_unavailable(conn, user_id, target.id)
+    remaining = conn.execute(text("SELECT id FROM unavailable WHERE user_id = :id"), {"id": user_id}).scalars().all()
+    assert remaining == [keep.id]
+
+
+def test_admin_delete_needs_the_right_user(conn, user_id, now):
+    # 別のユーザーの ID を指定しても、その日程は消えない（画面の取り違えを防ぐ）
+    other = conn.execute(
+        text("INSERT INTO users (login_id, name) VALUES ('unit-other-admin-delete', 'ほか') RETURNING id")
+    ).scalar()
+    target = insert(conn, user_id, now - timedelta(days=2), now - timedelta(days=1))
+    assert not admin_delete_unavailable(conn, other, target.id)
+    assert not admin_delete_unavailable(conn, user_id, target.id + 100000)
+    assert count_entries(conn, user_id) == 1

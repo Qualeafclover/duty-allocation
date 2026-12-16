@@ -143,7 +143,16 @@
       </form>
     </section>
   </div>
+  <!-- ユーザーの非番日程。管理者はルールの設定に関係なく、いつでも削除できる -->
+  <div class="modal-backdrop hidden" id="unavailableBackdrop">
+    <section class="modal wide-modal" role="dialog" aria-modal="true" aria-labelledby="unavailableTitle">
+      <div class="modal-header"><div><p class="eyebrow">UNAVAILABLE DATES</p><h2 id="unavailableTitle">非番日程</h2></div><button class="icon-btn" id="closeUnavailable" aria-label="閉じる">×</button></div>
+      <p class="modal-note">過去の日程も含めて表示します。管理者は「詳細設定」のルールに関係なく、いつでも削除できます。削除すると元に戻せません。</p>
+      <ul class="unavailable-list admin-unavailable-list" id="adminUnavailableList"></ul>
+    </section>
+  </div>
   <div class="toast hidden" id="toast" role="status"></div>
+  <script src="/dates.js"></script>
   <script src="/admin.js"></script>
 </body>
 </html>

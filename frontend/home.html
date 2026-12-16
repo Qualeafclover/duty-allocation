@@ -150,34 +150,9 @@
         </main>
     </div>
 
+    <script src="/dates.js"></script>
     <script>
-        // ===== 日時 =====
-        // 日時はすべてタイムゾーンなしの日本時間でやり取りする（例: 2026-12-01T09:00:00）。
-        // JavaScript の Date はブラウザーのタイムゾーンで時刻をずらしてしまうので、
-        // 「UTC の Date」として読み、計算や表示にも UTC 用のメソッドだけを使う。
-        // こうすると、パソコンのタイムゾーンが何であっても、保存した数字のまま扱える
-
-        // "2026-12-01T09:00:00" → Date（秒より細かい部分は無視する）
-        const parseDateTime = (value) => new Date(`${value.slice(0, 19)}Z`);
-        // Date → "2026-12-01T09:00:00"（API に送る形式）
-        const toDateTimeValue = (date) => date.toISOString().slice(0, 19);
-        // Date → "2026-12-01" と "09:00"（入力欄の形式）
-        const toDateValue = (date) => date.toISOString().slice(0, 10);
-        const toTimeValue = (date) => date.toISOString().slice(11, 16);
-
-        // Date → "2026/12/01 09:00"（画面に出す形式）
-        function formatDateTime(date) {
-            return date.toLocaleString("ja-JP", {
-                timeZone: "UTC", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit",
-            });
-        }
-
-        // 今の日本時間。ここだけはタイムゾーンが必要（パソコンの時計は UTC の時刻を持っているため）
-        function nowInJapan() {
-            // sv-SE（スウェーデン語）の書式は "2026-12-01 21:00:00" になるので、そのまま読める
-            const text = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" });
-            return parseDateTime(text.replace(" ", "T"));
-        }
+        // 日時の関数（parseDateTime、formatDateTime、nowInJapan など）は /dates.js にある
 
         let unavailableEntries = [];
         // 管理者の「詳細設定」のルール。読み込めなかったときは、厳しいほう（どちらも拒否）として表示する
@@ -304,19 +279,6 @@
             renderUnavailableList();
         }
 
-        // 終了時刻の 23:59 は「その日の終わりまで」とみなし、翌日 0:00 として保存する。
-        // こうすると 0:00〜23:59 が終日になる。表示するときは逆に、0:00 で終わる日程を
-        // 前の日の 23:59 までとして見せる
-        const ONE_MINUTE = 60 * 1000;
-        function endForSaving(dateValue, timeValue) {
-            const end = parseDateTime(`${dateValue}T${timeValue}:00`);
-            return timeValue === "23:59" ? new Date(end.getTime() + ONE_MINUTE) : end;
-        }
-        function endForDisplay(entry) {
-            const end = parseDateTime(entry.end_dt);
-            return end.getUTCHours() === 0 && end.getUTCMinutes() === 0 ? new Date(end.getTime() - ONE_MINUTE) : end;
-        }
-
         const entryStart = (entry) => parseDateTime(entry.start_dt);
         const entryEnd = (entry) => parseDateTime(entry.end_dt);
 
@@ -333,9 +295,7 @@
                 if (entryEnd(entry) <= now) item.className = "past";
                 const label = document.createElement("span");
                 label.className = "unavailable-label";
-                const start = entryStart(entry);
-                const end = endForDisplay(entry);
-                label.textContent = `${formatDateTime(start)} 〜 ${formatDateTime(end)}${entry.details ? `　${entry.details}` : ""}`;
+                label.textContent = formatEntry(entry);
                 const edit = document.createElement("button");
                 edit.type = "button";
                 edit.className = "secondary-btn";
@@ -443,7 +403,7 @@
                     const fullDay = coveredTime(entries, dayStart, dayEnd) >= dayEnd - dayStart;
                     cell.classList.add(fullDay ? "unavailable" : "partial");
                     cell.title = entries
-                        .map((entry) => `${formatDateTime(entryStart(entry))} 〜 ${formatDateTime(endForDisplay(entry))}${entry.details ? `　${entry.details}` : ""}`)
+                        .map(formatEntry)
                         .join("\n");
                 }
                 cell.setAttribute("role", "gridcell");

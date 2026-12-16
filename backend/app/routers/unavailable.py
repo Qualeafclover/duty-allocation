@@ -1,4 +1,5 @@
-"""非番の日時（マイページの「非番日時登録」）の一覧・登録・変更・削除"""
+"""非番の日時（マイページの「非番日時登録」）の一覧・登録・変更・削除と、
+管理者によるユーザーの非番の日時の確認・削除"""
 from datetime import timedelta
 
 from fastapi import APIRouter, Cookie, HTTPException
@@ -6,7 +7,7 @@ from pydantic import BaseModel, Field, NaiveDatetime
 from sqlalchemy import text
 
 from app.db import engine
-from app.deps import require_user
+from app.deps import require_admin, require_user
 from app.routers.settings import get_settings
 
 router = APIRouter()
@@ -85,8 +86,9 @@ def check_no_overlap(conn, user_id, body, editing):
 
 
 def lock_user(conn, user_id):
-    """同じユーザーの日程の登録・変更を 1 件ずつ処理させる。同時に送られた 2 件が、
-    どちらも重なりの確認を通って保存されてしまわないようにする"""
+    """同じユーザーの日程の登録・変更・削除を 1 件ずつ処理させる。同時に送られた 2 件が、
+    どちらも重なりの確認を通って保存されてしまわないようにする。
+    削除もここで待たせる。変更の途中で日程が消えると、変更する行がなくなってエラー（500）になるため"""
     conn.execute(text("SELECT 1 FROM users WHERE id = :id FOR UPDATE"), {"id": user_id})
 
 
@@ -148,6 +150,7 @@ def update_unavailable(
 def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default=None)):
     user = require_user(session)
     with engine.begin() as conn:
+        lock_user(conn, user.id)
         entry = conn.execute(
             text("SELECT start_dt FROM unavailable WHERE id = :id AND user_id = :user_id FOR UPDATE"),
             {"id": unavailable_id, "user_id": user.id},
@@ -156,3 +159,40 @@ def remove_unavailable(unavailable_id: int, session: str | None = Cookie(default
             raise HTTPException(status_code=404, detail="日程が見つかりません")
         check_can_delete(conn, entry)
         conn.execute(text("DELETE FROM unavailable WHERE id = :id"), {"id": unavailable_id})
+
+
+# ===== 管理者による確認・削除 =====
+# ユーザーが自分では変更・削除できなくなった日程（過去にかかる日程など）を、管理者が消せるようにする。
+# 「詳細設定」のルールに関係なく、いつでも削除できる
+
+
+@router.get("/api/users/{user_id}/unavailable")
+def list_user_unavailable(user_id: int, session: str | None = Cookie(default=None)):
+    """そのユーザーの非番の日時を、過去の日程も含めてすべて返す"""
+    require_admin(session)
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(f"SELECT {UNAVAILABLE_COLUMNS} FROM unavailable "
+                 "WHERE user_id = :user_id ORDER BY start_dt, id"),
+            {"user_id": user_id},
+        )
+        return [dict(row._mapping) for row in rows]
+
+
+def admin_delete_unavailable(conn, user_id, unavailable_id):
+    """ルールの設定を見ずに削除する。そのユーザーの日程でなければ False"""
+    result = conn.execute(
+        text("DELETE FROM unavailable WHERE id = :id AND user_id = :user_id"),
+        {"id": unavailable_id, "user_id": user_id},
+    )
+    return result.rowcount > 0
+
+
+@router.delete("/api/users/{user_id}/unavailable/{unavailable_id}", status_code=204)
+def remove_user_unavailable(user_id: int, unavailable_id: int, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.begin() as conn:
+        # ユーザー本人の変更と同時に削除しないよう、本人の登録・変更・削除と同じ順番待ちに並ぶ
+        lock_user(conn, user_id)
+        if not admin_delete_unavailable(conn, user_id, unavailable_id):
+            raise HTTPException(status_code=404, detail="日程が見つかりません")
