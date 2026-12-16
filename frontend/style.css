@@ -1078,6 +1078,11 @@ tr.inactive .user-avatar {
     font-weight: 400;
 }
 
+/* 管理者画面のフォームでは、入力欄の下の右端に出す */
+.field .char-count {
+    text-align: right;
+}
+
 .char-count.full {
     color: var(--red);
     font-weight: 600;

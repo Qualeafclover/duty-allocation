@@ -170,3 +170,27 @@ def test_times_start_at_midnight_and_end_at_2359(driver, db):
     driver.find_element(By.ID, "addRaffleBtn").click()
     assert driver.find_element(By.ID, "field-start_dt-time").get_attribute("value") == "00:00"
     assert driver.find_element(By.ID, "field-end_dt-time").get_attribute("value") == "23:59"
+
+
+def test_period_name_cannot_exceed_the_limit(driver, db):
+    """期間名は 100 文字まで（サーバーの上限と同じ）。項目名に上限が出て、それより長くは入力できないので、
+    長すぎてエラーになることがない"""
+    wait = open_admin(driver)
+    show_page(driver, wait, "periods")
+    driver.find_element(By.ID, "addPeriodBtn").click()
+    # 開いた直後は、まだ表示されていない（表示されていない要素の text は空になる）ので待つ
+    wait.until(lambda d: "100文字まで" in d.find_element(By.CSS_SELECTOR, "label[for='field-name']").text)
+
+    field = driver.find_element(By.ID, "field-name")
+    long_name = unique("E2E 長い期間名") + "あ" * 200
+    field.send_keys(long_name)
+    assert field.get_attribute("value") == long_name[:100]
+    count = driver.find_element(By.CSS_SELECTOR, "#field-name ~ .char-count")
+    assert count.text == "100 / 100"
+    assert "full" in count.get_attribute("class")
+
+    start = days_later(db, 10)
+    set_field(driver, "field-start_dt", start)
+    set_field(driver, "field-end_dt", start + timedelta(days=7))
+    driver.find_element(By.ID, "saveModal").click()
+    wait.until(lambda d: period_in_db(db, long_name[:100]))

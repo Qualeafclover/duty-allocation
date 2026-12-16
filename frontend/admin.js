@@ -267,6 +267,9 @@ function openModal(type, user = null) {
         taskSet: [["task_type_id", "任務の種類", "select", ""], ["manpower_need", "必要な人数", "number", "1以上"], ["start_dt", "開始日時", "datetime", "00:00"], ["end_dt", "終了日時", "datetime", "23:59"]],
     }[type];
     const period = periods.find((item) => item.id === selectedPeriodId);
+    // 文字数の上限。サーバー（backend の各 API の max_length）と同じ数にしておく。
+    // これより長くは入力できないようにし、項目名に上限を、入力欄の下に今の文字数を出す
+    const maxLengths = { name: type === "task" ? 150 : 100, login_id: 100, password: 200, reason: 200 };
     for (const [id, label, inputType, placeholder] of definitions) {
         const wrap = document.createElement("div"); wrap.className = "field";
         const caption = document.createElement("label"); caption.htmlFor = `field-${id}`; caption.textContent = label;
@@ -289,8 +292,26 @@ function openModal(type, user = null) {
         } else { input.type = inputType; input.placeholder = placeholder; }
         if (id === "manpower_need") { input.min = "1"; input.step = "1"; input.value = "1"; }
         if (id === "password") input.minLength = 8;
+        const maxLength = inputType === "number" ? undefined : maxLengths[id];
+        if (maxLength) {
+            input.maxLength = maxLength;
+            // 「理由（任意）」は「理由（任意・200文字まで）」にする（マイページの公開メモと同じ書き方）
+            caption.textContent = label.endsWith("（任意）")
+                ? label.replace("（任意）", `（任意・${maxLength}文字まで）`) : `${label}（${maxLength}文字まで）`;
+            if (id === "password") input.placeholder = `8〜${maxLength}文字`;
+        }
         if (id === "points") { input.min = "1"; input.step = "1"; input.value = "1"; }
         wrap.append(caption, control);
+        // パスワード以外は、今の文字数を「12 / 100」の形で出す。上限に達したら赤くする
+        if (maxLength && id !== "password") {
+            const count = document.createElement("small"); count.className = "char-count";
+            const update = () => {
+                count.textContent = `${input.value.length} / ${maxLength}`;
+                count.classList.toggle("full", input.value.length >= maxLength);
+            };
+            input.addEventListener("input", update); update();
+            wrap.append(count);
+        }
         if (id === "password") {
             const note = document.createElement("small");
             note.textContent = type === "adminPassword"
@@ -321,7 +342,7 @@ function openModal(type, user = null) {
             wrap.append(note);
         }
         if (id === "reason") {
-            input.required = false; input.maxLength = 200;
+            input.required = false;
             const note = document.createElement("small");
             note.textContent = "今後追加する記録機能のための入力欄です。現在は保存されません。";
             wrap.append(note);
