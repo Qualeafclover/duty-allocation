@@ -219,3 +219,141 @@ def test_period_name_cannot_exceed_the_limit(driver, db):
     set_field(driver, "field-end_dt", start + timedelta(days=7))
     driver.find_element(By.ID, "saveModal").click()
     wait.until(lambda d: period_in_db(db, long_name[:100]))
+
+
+# --- スケジュールとヒストグラム ---
+
+def insert_period_with_schedule(db, make_task):
+    """抽選 2 回と任務 3 件のある期間を、データベースに直接作る（10 日後の 0:00 から 7 日間）"""
+    first, second = make_task(), make_task()
+    start = days_later(db, 10).replace(hour=0)
+    name = unique("E2E 期間")
+    period = db.execute("INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING id",
+                        (name, start, start + timedelta(days=7))).fetchone()["id"]
+    for begin, end in [(0, 3), (3, 6)]:
+        source = db.execute(
+            "INSERT INTO rand_source (chain_hash, round_number, avail_dt) VALUES (%s, 1, %s) RETURNING id",
+            ("0" * 64, start + timedelta(days=end, seconds=30))).fetchone()["id"]
+        db.execute("INSERT INTO raffle (period_id, start_dt, end_dt, rand_source_id) VALUES (%s, %s, %s, %s)",
+                   (period, start + timedelta(days=begin), start + timedelta(days=end), source))
+    # 8 日目: first 3 人と second 1 人。9 日目 22:00〜10 日目 2:00: first 2 人（両方の日に数える）
+    for task, day, hours, length, need in [(first, 8, 9, 1, 3), (second, 8, 13, 2, 1), (first, 9, 22, 4, 2)]:
+        begin = start + timedelta(days=day, hours=hours)
+        db.execute("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+                   "VALUES (%s, %s, %s, %s, %s)", (task["id"], period, need, begin, begin + timedelta(hours=length)))
+    return name, start, first, second
+
+
+def open_detail(driver, wait, name):
+    show_page(driver, wait, "periods")
+    wait_for_row(driver, wait, "periodTableBody", name).find_element(By.CLASS_NAME, "detail-btn").click()
+    wait.until(lambda d: d.find_element(By.ID, "periodDetailTitle").text == name)
+
+
+def test_schedule_shows_period_raffles_and_tasks(driver, db, make_task):
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    rows = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-row")
+    assert [row.get_attribute("data-kind") for row in rows] == ["period", "raffle", "raffle", "task", "task", "task"]
+    names = [row.find_element(By.CLASS_NAME, "timeline-name").text for row in rows]
+    assert names[:3] == ["申し込み期間", "抽選 1", "抽選 2"]
+    assert names[3] == f"{first['name']}（3 人）"
+    # 列は、期間の開始日から最後の任務の日まで（10 日目の 2:00 に終わる任務があるので 11 日分）
+    assert len(driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .timeline-day")) == 11
+    # 抽選 1 の棒は、全体（11 日）のうち、最初の 3 日分
+    bar = rows[1].find_element(By.CLASS_NAME, "schedule-bar")
+    assert bar.get_attribute("aria-label").startswith(f"抽選 1: {start:%Y/%m/%d} 00:00")
+    style = driver.execute_script("return [arguments[0].style.left, arguments[0].style.width]", bar)
+    assert style[0] == "0%"
+    assert abs(float(style[1].rstrip("%")) - 3 / 11 * 100) < 0.01
+
+
+def test_histogram_counts_people_needed_each_day(driver, db, make_task):
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    bars = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")
+    totals = [int(bar.get_attribute("data-total")) for bar in bars]
+    # 8 日目は 3 + 1 = 4 人、日をまたぐ任務は 9 日目と 10 日目の両方に 2 人
+    assert totals == [4, 2, 2]
+    day8 = start + timedelta(days=8)
+    assert bars[0].get_attribute("aria-label").startswith(f"{day8.month}/{day8.day}（")
+    assert f"{first['name']} 3 人" in bars[0].get_attribute("aria-label")
+    # 一番多い日の数だけ、棒の上に書く
+    assert [value.text for value in driver.find_elements(By.CSS_SELECTOR, ".schedule-histogram-value")] == ["4"]
+    # 表でも見られる
+    driver.find_element(By.CSS_SELECTOR, ".schedule-table summary").click()
+    cells = [row.find_elements(By.TAG_NAME, "td")[1].text
+             for row in driver.find_elements(By.CSS_SELECTOR, "#scheduleTableBody tr")]
+    assert cells == ["4 人", "2 人", "2 人"]
+
+
+def test_histogram_without_tasks_says_so(driver, db):
+    wait = open_admin(driver)
+    name, start = unique("E2E 期間"), days_later(db, 10)
+    add_period(driver, wait, name, start, start + timedelta(days=7))
+    wait.until(lambda d: d.find_element(By.ID, "periodDetailTitle").text == name)
+    assert "任務がありません" in driver.find_element(By.CLASS_NAME, "schedule-histogram-name").text
+    assert not driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")
+
+
+# --- 任務の削除 ---
+
+def task_set_ids(db, name):
+    return [row["id"] for row in db.execute(
+        "SELECT s.id FROM task_set s JOIN period p ON p.id = s.period_id WHERE p.name = %s ORDER BY s.start_dt", (name,))]
+
+
+def test_admin_deletes_a_task_before_the_period_starts(driver, db, make_task):
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    before = task_set_ids(db, name)
+    # 2 件目（second の任務）を削除する
+    row = wait_for_row(driver, wait, "taskSetTableBody", second["name"])
+    row.find_element(By.CLASS_NAME, "delete-task-set-btn").click()
+    assert "元に戻せません" in driver.switch_to.alert.text
+    driver.switch_to.alert.accept()
+    wait.until(lambda d: task_set_ids(db, name) == [before[0], before[2]])
+    wait.until(lambda d: second["name"] not in d.find_element(By.ID, "taskSetTableBody").text)
+    # スケジュールとヒストグラムも変わる（8 日目は 3 + 1 = 4 人から 3 人に）
+    wait.until(lambda d: [int(bar.get_attribute("data-total")) for bar in
+                          d.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")] == [3, 2, 2])
+    row = wait_for_row(driver, wait, "periodTableBody", name)
+    assert "2 件" in row.text
+
+
+def test_cancelling_the_confirmation_keeps_the_task(driver, db, make_task):
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    wait_for_row(driver, wait, "taskSetTableBody", second["name"]).find_element(By.CLASS_NAME, "delete-task-set-btn").click()
+    driver.switch_to.alert.dismiss()
+    assert len(task_set_ids(db, name)) == 3
+
+
+def test_tasks_of_a_started_period_cannot_be_deleted(driver, db, make_task):
+    task = make_task()
+    name, now = unique("E2E 始まった期間"), now_in_db(db)
+    period = db.execute("INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING *",
+                        (name, now - timedelta(days=1), now + timedelta(days=6))).fetchone()
+    task_set = db.execute(
+        "INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+        "VALUES (%s, %s, 1, %s, %s) RETURNING id",
+        (task["id"], period["id"], period["end_dt"], period["end_dt"] + timedelta(hours=1))).fetchone()["id"]
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    row = wait_for_row(driver, wait, "taskSetTableBody", task["name"])
+    assert not row.find_elements(By.CLASS_NAME, "delete-task-set-btn")
+    # 画面を通さずに API を呼んでも、サーバーが断る
+    assert api(driver, "DELETE", f"/api/periods/{period['id']}/task_sets/{task_set}") == 409
+    assert task_set_ids(db, name) == [task_set]
+
+
+def test_general_user_cannot_delete_tasks(driver, db, make_user, make_task):
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    period = period_in_db(db, name)
+    log_in_as_new_user(driver, make_user)
+    assert api(driver, "DELETE", f"/api/periods/{period['id']}/task_sets/{task_set_ids(db, name)[0]}") == 403
+    assert len(task_set_ids(db, name)) == 3

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 from sqlalchemy import text
 
 from app.routers.periods import (
-    DRAND_CHAIN, PeriodCreate, RaffleCreate, TaskSetCreate, create_period, create_raffle, create_task_set,
+    DRAND_CHAIN, PeriodCreate, RaffleCreate, TaskSetCreate, create_period, create_raffle, create_task_set, delete_task_set,
     drand_round_dt, first_drand_round_after, list_periods,
 )
 
@@ -229,3 +229,46 @@ def test_list_shows_raffles_and_task_sets_under_their_period(conn, period, task_
     assert [r["start_dt"] for r in listed["raffles"]] == [period.start_dt, period.start_dt + timedelta(hours=24)]
     assert all(r["round_number"] for r in listed["raffles"])
     assert [(t["task_name"], t["manpower_need"]) for t in listed["task_sets"]] == [("unit-task", 3)]
+
+
+# --- 任務の削除 ---
+
+def task_set_exists(conn, task_set_id):
+    return conn.execute(text("SELECT 1 FROM task_set WHERE id = :id"), {"id": task_set_id}).first() is not None
+
+
+def test_task_set_can_be_deleted_before_the_period_starts(conn, period, task_type):
+    keep = create_task_set(conn, period.id, task_set(period, task_type, start_hours=0))
+    remove = create_task_set(conn, period.id, task_set(period, task_type, start_hours=2))
+    delete_task_set(conn, period.id, remove)
+    assert not task_set_exists(conn, remove)
+    assert task_set_exists(conn, keep)  # ほかの任務は残る
+
+
+def test_task_set_cannot_be_deleted_once_the_period_has_started(conn, now, task_type):
+    period = started_period(conn, now)
+    # 始まった期間の任務は、画面と API からは作れないので、直接入れる
+    task_set_id = conn.execute(text(
+        "INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+        "VALUES (:t, :p, 1, :start, :end) RETURNING id"),
+        {"t": task_type, "p": period.id, "start": period.end_dt, "end": period.end_dt + timedelta(hours=1)}).scalar()
+    assert_error(409, "すでに始まっているので、任務は削除できません", lambda: delete_task_set(conn, period.id, task_set_id))
+    assert task_set_exists(conn, task_set_id)
+
+
+def test_task_set_of_another_period_is_404(conn, period, now, task_type):
+    other = create_period(conn, PeriodCreate(name="unit-別", start_dt=period.start_dt, end_dt=period.end_dt))
+    task_set_id = create_task_set(conn, period.id, task_set(period, task_type))
+    assert_error(404, "任務が見つかりません", lambda: delete_task_set(conn, other, task_set_id))
+    assert_error(404, "任務が見つかりません", lambda: delete_task_set(conn, period.id, 0))
+    assert_error(404, "期間が見つかりません", lambda: delete_task_set(conn, 0, task_set_id))
+    assert task_set_exists(conn, task_set_id)
+
+
+def test_task_set_with_assignments_is_not_deleted(conn, period, task_type):
+    # 始まる前には応募はないはずだが、もしあっても消さない
+    task_set_id = create_task_set(conn, period.id, task_set(period, task_type))
+    user = conn.execute(text("INSERT INTO users (login_id, name) VALUES ('unit-del', '削除') RETURNING id")).scalar()
+    conn.execute(text("INSERT INTO assignment (user_id, task_set_id, status) VALUES (:u, :t, 'Applied')"),
+                 {"u": user, "t": task_set_id})
+    assert_error(409, "応募や割り当てがある", lambda: delete_task_set(conn, period.id, task_set_id))

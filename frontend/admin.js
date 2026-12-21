@@ -181,10 +181,24 @@ function renderPeriodDetail() {
     $("raffleEmpty").classList.toggle("hidden", period.raffles.length > 0);
     $("taskSetTableBody").replaceChildren(...period.task_sets.map((taskSet) => {
         const row = document.createElement("tr");
-        row.append(cell(taskSet.task_name), cell(formatRange(taskSet)), cell(`${taskSet.manpower_need} 人`));
+        const actions = cell("");
+        actions.className = "align-right";
+        // 期間が始まる前だけ、任務を削除できる（サーバーでも確かめる）
+        if (!started) {
+            const remove = document.createElement("button");
+            remove.className = "deactivate-btn delete-task-set-btn";
+            remove.textContent = "削除";
+            remove.addEventListener("click", () => deleteTaskSet(period, taskSet));
+            actions.append(remove);
+        } else {
+            actions.classList.add("muted");
+            actions.textContent = "—";
+        }
+        row.append(cell(taskSet.task_name), cell(formatRange(taskSet)), cell(`${taskSet.manpower_need} 人`), actions);
         return row;
     }));
     $("taskSetEmpty").classList.toggle("hidden", period.task_sets.length > 0);
+    renderPeriodSchedule($("periodSchedule"), period);
 }
 
 // 管理者の一覧（マスター管理者の画面）
@@ -447,6 +461,15 @@ async function setAdminActive(admin, isActive) {
         await api(`/api/master/admins/${admin.id}`, { method: "PATCH", body: JSON.stringify({ is_active: isActive }) });
         await refresh();
         toast(isActive ? "管理者を有効にしました" : "管理者を無効にしました");
+    } catch (error) { toast(error.message, true); }
+}
+
+async function deleteTaskSet(period, taskSet) {
+    if (!confirm(`「${taskSet.task_name}」（${formatRange(taskSet)}、${taskSet.manpower_need} 人）を削除しますか？\n削除すると元に戻せません。`)) return;
+    try {
+        await api(`/api/periods/${period.id}/task_sets/${taskSet.id}`, { method: "DELETE" });
+        await refresh();
+        toast("任務を削除しました");
     } catch (error) { toast(error.message, true); }
 }
 

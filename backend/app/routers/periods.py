@@ -1,6 +1,6 @@
 """期間（period）と、その中の抽選（raffle）・任務（task_set）の一覧と作成。管理者（マスター管理者も）だけが使う。
-変更・削除は作らない（docs/database.md: 管理者は間違えないものとして、取り消しの仕組みは作らない）。
-期間が始まったあとは、抽選も任務も追加できない（docs/database.md の「期間が始まったら変えない」）"""
+任務（task_set）は、期間が始まる前なら削除できる。ほかの変更・削除は作らない。
+期間が始まったあとは、抽選も任務も追加・削除できない（docs/database.md の「期間が始まったら変えない」）"""
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Cookie, HTTPException
@@ -81,11 +81,11 @@ def has_started(conn, start_dt):
     return start_dt <= conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
 
 
-def check_period_not_started(conn, period, what):
-    """期間が始まったあとは、抽選と任務を追加できない。応募を受け付け始めてから足すと、
-    どの抽選にも入らない任務ができたり、応募の様子を見てから抽選や任務を足せたりしてしまうため"""
+def check_period_not_started(conn, period, what, action="追加"):
+    """期間が始まったあとは、抽選と任務を追加・削除できない。応募を受け付け始めてから足すと、
+    どの抽選にも入らない任務ができたり、応募の様子を見てから抽選や任務を足し引きできたりしてしまうため"""
     if has_started(conn, period.start_dt):
-        raise HTTPException(status_code=409, detail=f"この期間はすでに始まっているので、{what}は追加できません")
+        raise HTTPException(status_code=409, detail=f"この期間はすでに始まっているので、{what}は{action}できません")
 
 
 def get_period(conn, period_id, lock=False):
@@ -177,6 +177,26 @@ def create_task_set(conn, period_id, body):
     ).scalar()
 
 
+# --- 削除（呼ぶ側がトランザクションを開く） ---
+
+def delete_task_set(conn, period_id, task_set_id):
+    """期間が始まる前の任務を削除する。始まる前は応募も割り当てもない（抽選の受付は期間の中にある）ので、
+    行ごと消しても履歴は失われない"""
+    # 期間の行をロックして、削除の確認のあいだに、ほかの処理と入れ違いにならないようにする
+    period = get_period(conn, period_id, lock=True)
+    found = conn.execute(
+        text("SELECT 1 FROM task_set WHERE id = :id AND period_id = :period_id"),
+        {"id": task_set_id, "period_id": period_id},
+    ).first()
+    if found is None:
+        raise HTTPException(status_code=404, detail="任務が見つかりません")
+    check_period_not_started(conn, period, "任務", "削除")
+    # 念のため: 応募や割り当てがある任務は消さない（始まる前にはないはず）
+    if conn.execute(text("SELECT 1 FROM assignment WHERE task_set_id = :id LIMIT 1"), {"id": task_set_id}).first():
+        raise HTTPException(status_code=409, detail="応募や割り当てがある任務は削除できません")
+    conn.execute(text("DELETE FROM task_set WHERE id = :id"), {"id": task_set_id})
+
+
 # --- 一覧 ---
 
 def list_periods(conn):
@@ -230,3 +250,10 @@ def add_task_set(period_id: int, body: TaskSetCreate, session: str | None = Cook
     require_admin(session)
     with engine.begin() as conn:
         return {"id": create_task_set(conn, period_id, body)}
+
+
+@router.delete("/api/periods/{period_id}/task_sets/{task_set_id}", status_code=204)
+def remove_task_set(period_id: int, task_set_id: int, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.begin() as conn:
+        delete_task_set(conn, period_id, task_set_id)

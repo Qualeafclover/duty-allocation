@@ -95,15 +95,17 @@
         <!-- 「詳細」を押した期間の、抽選と任務 -->
         <div class="content-card period-detail" id="periodDetail" hidden>
           <div class="table-toolbar"><div><h2 id="periodDetailTitle"></h2><p id="periodDetailRange"></p></div></div>
-          <p class="period-locked" id="periodLocked" hidden>この期間はすでに始まっているので、抽選と任務は追加できません。</p>
+          <p class="period-locked" id="periodLocked" hidden>この期間はすでに始まっているので、抽選と任務は追加も削除もできません。</p>
+          <div class="table-toolbar"><div><h2>スケジュール</h2><p>申し込み期間・抽選の受付期間・任務の日時と、日ごとに必要な人数です。</p></div></div>
+          <div class="period-schedule" id="periodSchedule"></div>
           <div class="table-toolbar"><div><h2>抽選</h2><p>受付の終了後に公開される drand の乱数で、当選者を決めます。使う乱数は登録したときに自動で決まります。</p></div><button class="primary-btn" id="addRaffleBtn">＋ 抽選を追加</button></div>
           <div class="table-scroll"><table><thead><tr><th>受付期間</th><th>drand のラウンド</th><th>乱数の公開日時</th></tr></thead><tbody id="raffleTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="raffleEmpty"><div>◷</div><strong>抽選がありません</strong><p>抽選では、応募した人の中から当選者を決めます。期間終了後、すべての任務は可能な限りポイントの少ない人へ割り当てます。</p></div>
           <div class="table-toolbar"><div><h2>任務</h2><p>期間が終わったあとに行う任務です。</p></div><button class="primary-btn" id="addTaskSetBtn">＋ 任務を追加</button></div>
-          <div class="table-scroll"><table><thead><tr><th>任務</th><th>日時</th><th>必要な人数</th></tr></thead><tbody id="taskSetTableBody"></tbody></table></div>
+          <div class="table-scroll"><table><thead><tr><th>任務</th><th>日時</th><th>必要な人数</th><th class="align-right">操作</th></tr></thead><tbody id="taskSetTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskSetEmpty"><div>☷</div><strong>任務がありません</strong><p>この期間で申し込みを受け付ける任務を登録してください。</p></div>
         </div>
-        <div class="notice"><span>ⓘ</span><div><strong>登録した期間・抽選・任務は、変更も削除もできません</strong><p>登録する前に、日時をよく確かめてください。日時はすべて日本時間で、終了日時ちょうどは含みません（9:00〜12:00 と 12:00〜15:00 は重なりません）。期間は、これから始まるものだけ登録できます。期間が始まると、その期間の抽選と任務は追加できなくなるので、始まる前にすべて登録してください。</p></div></div>
+        <div class="notice"><span>ⓘ</span><div><strong>登録した期間・抽選は、変更も削除もできません</strong><p>登録する前に、日時をよく確かめてください。日時はすべて日本時間で、終了日時ちょうどは含みません（9:00〜12:00 と 12:00〜15:00 は重なりません）。期間は、これから始まるものだけ登録できます。期間が始まると、その期間の抽選と任務は追加できなくなるので、始まる前にすべて登録してください。任務だけは、期間が始まる前なら削除できます。</p></div></div>
       </section>
 
       <section class="page" id="page-timeline">
@@ -191,6 +193,7 @@
   <div class="toast hidden" id="toast" role="status"></div>
   <script src="/dates.js"></script>
   <script src="/timeline.js"></script>
+  <script src="/schedule.js"></script>
   <script src="/admin.js"></script>
 </body>
 </html>
