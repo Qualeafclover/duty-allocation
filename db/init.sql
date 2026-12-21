@@ -19,7 +19,10 @@ CREATE TABLE users (
     -- 削除の代わりに無効にする。無効のユーザーはログインできない
     is_active BOOLEAN NOT NULL DEFAULT true,
     -- 最後にログインした日時。一度もログインしていなければ NULL
-    last_login_dt TIMESTAMP
+    last_login_dt TIMESTAMP,
+    -- LINE のユーザー ID（U と 16 進数 32 文字）。公式アカウントから通知を送る宛先に使う。
+    -- LINE と紐付けていないユーザーは NULL。同じ LINE アカウントを 2 人に紐付けられない
+    line_user_id TEXT UNIQUE CHECK (line_user_id ~ '^U[0-9a-f]{32}$')
 );
 
 -- ログインセッション。トークンはブラウザーの Cookie に置き、DB にはそのハッシュだけを保存する

@@ -21,6 +21,7 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
     ("users", "role"),
     ("users", "is_active"),
     ("users", "last_login_dt"),
+    ("users", "line_user_id"),
     ("sessions", "previous_login_dt"),
     ("task_type", "is_active"),
     ("assignment", "raffle_id"),
@@ -171,3 +172,18 @@ def test_rand_source_accepts_drand_values(conn):
 def test_rand_source_rejects_bad_values(conn, values):
     with pytest.raises(IntegrityError):
         insert_rand_source(conn, **values)
+
+
+def test_line_user_id_is_unique_and_checked(conn):
+    line_id = "U" + "0123456789abcdef" * 2
+    conn.execute(text("INSERT INTO users (login_id, name, line_user_id) VALUES ('unit-line1', 'LINE1', :l)"), {"l": line_id})
+    # LINE と紐付けていない人（NULL）は何人いてもよい
+    conn.execute(text("INSERT INTO users (login_id, name) VALUES ('unit-noline1', '未連携1')"))
+    conn.execute(text("INSERT INTO users (login_id, name) VALUES ('unit-noline2', '未連携2')"))
+    # 同じ LINE アカウントは 2 人に紐付けられない
+    with pytest.raises(IntegrityError):
+        with conn.begin_nested():
+            conn.execute(text("INSERT INTO users (login_id, name, line_user_id) VALUES ('unit-line2', 'LINE2', :l)"), {"l": line_id})
+    # LINE のユーザー ID の形でない値は入らない
+    with pytest.raises(IntegrityError):
+        conn.execute(text("INSERT INTO users (login_id, name, line_user_id) VALUES ('unit-line3', 'LINE3', 'abc')"))

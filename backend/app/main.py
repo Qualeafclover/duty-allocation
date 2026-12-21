@@ -26,8 +26,8 @@ def check_schema(conn):
     ).scalar()
     has_columns = conn.execute(
         text(
-            "SELECT count(*) = 9 FROM information_schema.columns "
-            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt')) "
+            "SELECT count(*) = 10 FROM information_schema.columns "
+            "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt', 'line_user_id')) "
             "   OR (table_name = 'sessions' AND column_name = 'previous_login_dt') "
             "   OR (table_name = 'task_type' AND column_name = 'is_active') "
             "   OR (table_name = 'assignment' AND column_name IN ('raffle_id', 'withdrawn_dt')) "
