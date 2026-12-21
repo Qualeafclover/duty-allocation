@@ -126,7 +126,8 @@ def test_regular_user_cannot_change_settings(driver, db, make_user, rules):
     log_in(driver, make_user(), E2E_PASSWORD)
     WebDriverWait(driver, 10).until(EC.url_contains("/home.html"))
     assert api(driver, "GET", "/api/settings") == 200
-    body = {"reject_past_unavailable": False, "reject_overlapping_unavailable": False}
+    body = {"reject_past_unavailable": False, "reject_overlapping_unavailable": False,
+            "reject_overlapping_application": False}
     assert api(driver, "PUT", "/api/settings", body) == 403
     assert all(rules_in_db(db).values())
 

@@ -9,10 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.db import engine
-from app.routers import account, admins, periods, settings, tasks, timeline, unavailable, users
+from app.routers import account, admins, applications, periods, settings, tasks, timeline, unavailable, users
 from app.seed import seed_sample_users
 
-ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods]
+ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods, applications]
 
 # Uvicorn と同じ形式でターミナルに出すため、Uvicorn のロガーを使う
 logger = logging.getLogger("uvicorn.error")
@@ -26,10 +26,11 @@ def check_schema(conn):
     ).scalar()
     has_columns = conn.execute(
         text(
-            "SELECT count(*) = 9 FROM information_schema.columns "
+            "SELECT count(*) = 10 FROM information_schema.columns "
             "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt')) "
             "   OR (table_name = 'sessions' AND column_name = 'previous_login_dt') "
             "   OR (table_name = 'task_type' AND column_name = 'is_active') "
+            "   OR (table_name = 'app_settings' AND column_name = 'reject_overlapping_application') "
             "   OR (table_name = 'assignment' AND column_name IN ('raffle_id', 'withdrawn_dt')) "
             "   OR (table_name = 'period' AND column_name = 'rand_source_id') "
             "   OR (table_name = 'rand_source' AND column_name = 'previous_signature')"
@@ -58,8 +59,16 @@ def check_schema(conn):
             "AND column_name IN ('start_dt', 'end_dt') AND is_nullable = 'NO'"
         )
     ).scalar()
+    # assignment.status に、決まった値（Applied など）しか入らないか
+    checks_status = conn.execute(
+        text(
+            "SELECT EXISTS (SELECT 1 FROM pg_constraint "
+            "WHERE conrelid = to_regclass('assignment') AND contype = 'c' "
+            "AND pg_get_constraintdef(oid) LIKE '%''Withdrawn''%')"
+        )
+    ).scalar()
     if (not has_tables or not has_columns or has_timezone_columns or not allows_master
-            or not raffle_dates_required):
+            or not raffle_dates_required or not checks_status):
         raise RuntimeError(
             "データベースのスキーマが古いです。`make reset` でデータを削除してから、"
             "もう一度 `make up` を実行してください（データベースのデータはすべて削除されます）"

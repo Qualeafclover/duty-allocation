@@ -38,7 +38,10 @@ CREATE TABLE app_settings (
     -- 非番の日程: 一部でも過去にかかる日程の登録・変更・削除を断る（初期値はオフ）
     reject_past_unavailable BOOLEAN NOT NULL DEFAULT false,
     -- 非番の日程: 同じユーザーの登録済みの日程と期間が重なる登録・変更を断る（初期値はオフ）
-    reject_overlapping_unavailable BOOLEAN NOT NULL DEFAULT false
+    reject_overlapping_unavailable BOOLEAN NOT NULL DEFAULT false,
+    -- 任務の応募: 応募中・担当の任務と時間が重なる任務への応募を断る（初期値はオン）。
+    -- オフにしても、担当が決まっている（Selected の）任務と重なるものには応募できない
+    reject_overlapping_application BOOLEAN NOT NULL DEFAULT true
 );
 INSERT INTO app_settings (id) VALUES (1);
 
@@ -121,8 +124,9 @@ CREATE TABLE assignment (
     task_set_id INTEGER NOT NULL REFERENCES task_set(id),
     -- どの抽選への応募か。期間の終わりの強制割り当てで作った行は NULL
     raffle_id INTEGER REFERENCES raffle(id),
-    -- 値は未定（仮: Applied、Selected、Rejected、Completed、Withdrawn）
-    status TEXT NOT NULL,
+    -- Applied: 応募した（抽選の前）、Selected: 当選した・強制的に割り当てられた、Rejected: 落選した、
+    -- Completed: 完了した、Withdrawn: 辞退した（withdrawn_dt も入れる）
+    status TEXT NOT NULL CHECK (status IN ('Applied', 'Selected', 'Rejected', 'Completed', 'Withdrawn')),
     -- 辞退した日時。辞退していなければ NULL。抽選の end_dt より前なら、その抽選の応募者に含めない
     -- （status だけでは、抽選の前に辞退したのか、当選したあとに辞退したのかが分からないため）
     withdrawn_dt TIMESTAMP,

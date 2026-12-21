@@ -1567,6 +1567,12 @@ tr.inactive .user-avatar {
 }
 
 
+/* 応募中（マイページの「任務の応募」） */
+.status-badge.applied {
+    background: var(--blue-soft);
+    color: var(--blue);
+}
+
 /* ===== 詳細設定 ===== */
 
 .settings-form {
@@ -1680,4 +1686,63 @@ tr.selected td {
     max-height: 60vh;
     padding: 0;
     overflow-y: auto;
+}
+
+.settings-form .settings-group {
+    margin: 10px 0 0;
+    color: var(--ink);
+    font-size: 13px;
+}
+
+
+/* ===== 任務の応募（マイページ） ===== */
+
+.application-raffle + .application-raffle {
+    border-top: 1px solid var(--line);
+}
+
+.application-raffle .table-toolbar {
+    padding-top: 18px;
+}
+
+.application-empty {
+    padding: 0 22px 18px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.application-task {
+    font-weight: 700;
+}
+
+tr.applied td {
+    background: var(--blue-soft);
+}
+
+.application-action {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.application-action .status-badge {
+    margin-right: 8px;
+}
+
+.application-action button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+}
+
+.application-conflict {
+    display: block;
+    max-width: 260px;
+    margin: 6px 0 0 auto;
+    color: var(--red);
+    font-size: 11px;
+    white-space: normal;
+    text-align: right;
+}
+
+#task-applications > .form-message {
+    margin: 0 22px 8px;
 }

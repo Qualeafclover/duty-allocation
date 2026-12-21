@@ -27,6 +27,7 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
     ("assignment", "withdrawn_dt"),
     ("period", "rand_source_id"),
     ("rand_source", "previous_signature"),
+    ("app_settings", "reject_overlapping_application"),
 ])
 def test_missing_column_fails_with_reset_message(conn, table, column):
     # ロールバックされるので、実際の列は消えない
@@ -66,11 +67,14 @@ def test_missing_settings_table_fails_with_reset_message(conn):
         check_schema(conn)
 
 
-def test_settings_have_exactly_one_row_with_rules_off_by_default(conn):
-    conn.execute(text("UPDATE app_settings SET reject_past_unavailable = DEFAULT, reject_overlapping_unavailable = DEFAULT"))
+def test_settings_have_exactly_one_row_with_default_rules(conn):
+    conn.execute(text("UPDATE app_settings SET reject_past_unavailable = DEFAULT, reject_overlapping_unavailable = DEFAULT, "
+                      "reject_overlapping_application = DEFAULT"))
     rows = conn.execute(text("SELECT * FROM app_settings")).all()
     assert len(rows) == 1
+    # 非番のルールは初期値がオフ、応募の重なりのルールは初期値がオン
     assert not rows[0].reject_past_unavailable and not rows[0].reject_overlapping_unavailable
+    assert rows[0].reject_overlapping_application
     with pytest.raises(IntegrityError):
         conn.execute(text("INSERT INTO app_settings (id) VALUES (2)"))
 
@@ -79,6 +83,13 @@ def test_settings_have_exactly_one_row_with_rules_off_by_default(conn):
 def test_nullable_raffle_dates_fail_with_reset_message(conn, column):
     # 抽選の受付の開始・終了日時を空にできた、以前の raffle テーブルのふりをする
     conn.execute(text(f"ALTER TABLE raffle ALTER COLUMN {column} DROP NOT NULL"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+def test_status_without_check_fails_with_reset_message(conn):
+    # assignment.status に何でも入れられた、以前の assignment テーブルのふりをする
+    conn.execute(text("ALTER TABLE assignment DROP CONSTRAINT assignment_status_check"))
     with pytest.raises(RuntimeError, match="make reset"):
         check_schema(conn)
 
