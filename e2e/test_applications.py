@@ -178,7 +178,7 @@ def test_user_sees_upcoming_raffles_and_periods(driver, db, make_user, period):
 
     empty = driver.find_element(By.CSS_SELECTOR, f'.application-upcoming[data-period-id="{no_raffle}"]')
     assert "抽選がありません" in empty.text and "まだ任務がありません" in empty.text
-    assert "追加されることがあります" in empty.text  # まだ始まっていない期間
+    assert "任務が削除されたりすることがあります" in empty.text  # まだ始まっていない期間
 
 def test_overlapping_task_is_greyed_out_after_applying(driver, db, make_user, period):
     _, wait = open_applications(driver, make_user)

@@ -197,8 +197,8 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
             addLine("この期間には抽選がありません。期間終了後、すべての任務は可能な限りポイントの少ない人へ割り当てます。");
         }
         if (period.task_sets.length === 0) addLine("この期間には、まだ任務がありません。", "muted");
-        // 期間が始まるまでは、管理者が抽選や任務を足せる（docs/database.md の「期間が始まったら変えない」）
-        if (!period.has_started) addLine("期間が始まるまでは、抽選や任務が追加されることがあります。", "muted");
+        // 期間が始まるまでは、管理者が抽選や任務を足したり、任務を削除したりできる（docs/database.md の「期間が始まったら変えない」）
+        if (!period.has_started) addLine("期間が始まるまでは、抽選や任務が追加されたり、任務が削除されたりすることがあります。", "muted");
         card.append(details);
         if (period.task_sets.length > 0) card.append(taskTable(period.task_sets));
         return card;

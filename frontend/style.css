@@ -1657,7 +1657,8 @@ tr.inactive .user-avatar {
 /* 抽選と任務の見出しは、表の区切りとして上に線を引く */
 .period-detail .table-toolbar + .table-toolbar,
 .period-detail .period-locked + .table-toolbar,
-.period-detail .table-scroll + .empty-state + .table-toolbar {
+.period-detail .table-scroll + .empty-state + .table-toolbar,
+.period-detail .period-schedule + .table-toolbar {
     border-top: 1px solid var(--line);
 }
 
@@ -1698,6 +1699,199 @@ tr.selected td {
     max-height: 60vh;
     padding: 0;
     overflow-y: auto;
+}
+
+/* --- 期間のスケジュール（schedule.js）。非番タイムラインの部品を、日数を変えて使う --- */
+
+.period-schedule {
+    /* 棒の色。申し込み期間は背景に近い灰色、抽選は青、任務とその人数はオレンジ
+       （青とオレンジは色覚の違いがあっても見分けられる組み合わせ） */
+    --schedule-period: #aab3c2;
+    --schedule-raffle: #3269d8;
+    --schedule-task: #b45309;
+    /* 対応できる人数の点線は緑。足りない時間の棒は赤 */
+    --schedule-available: #1d7f5b;
+    --schedule-short: #c62828;
+    padding: 4px 0 6px;
+}
+
+.schedule .timeline-days {
+    grid-template-columns: repeat(var(--days), minmax(0, 1fr));
+}
+
+/* 1 段なら 32px。同じ種類の任務が重なって段が増えたら、段の数に合わせて高くする */
+.schedule .timeline-track {
+    min-height: calc(var(--lanes) * 26px + 6px);
+    background-size: calc(100% / var(--days)) 100%;
+}
+
+/* 棒に収まらない文字は、schedule.js が hidden にする（.timeline-bar-text の display: block より優先する） */
+.schedule .timeline-bar-text[hidden] {
+    display: none;
+}
+
+.schedule .timeline-name {
+    flex-basis: 180px;
+}
+
+.schedule-row.period { --member-color: var(--schedule-period); }
+.schedule-row.raffle { --member-color: var(--schedule-raffle); }
+.schedule-row.task { --member-color: var(--schedule-task); }
+
+.schedule-row.period .timeline-bar {
+    color: var(--ink);
+}
+
+/* グラフ: 同時に必要な人数。上の棒と同じ時間の軸に、区間ごとの高さで描く */
+.schedule-histogram-name {
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: flex-end;
+    gap: 2px;
+}
+
+.schedule-histogram-name small {
+    color: var(--muted);
+    font-weight: 400;
+}
+
+.schedule-histogram {
+    position: relative;
+    flex: 1 1 auto;
+    height: 130px;
+    margin-top: 18px;
+    background-image: linear-gradient(to right, var(--line) 1px, transparent 1px);
+    background-size: calc(100% / var(--days)) 100%;
+    cursor: crosshair;
+}
+
+.schedule-histogram-bar {
+    position: absolute;
+    bottom: 0;
+    min-width: 2px;
+    min-height: 4px;
+    padding: 0;
+    border: none;
+    border-radius: 2px 2px 0 0;
+    background: var(--schedule-task);
+    cursor: pointer;
+}
+
+.schedule-histogram-bar:hover,
+.schedule-histogram-bar:focus-visible,
+.schedule-histogram-bar.active {
+    filter: brightness(0.8);
+}
+
+.schedule-histogram-value {
+    position: absolute;
+    bottom: 100%;
+    left: 50%;
+    margin-bottom: 2px;
+    transform: translateX(-50%);
+    color: var(--ink);
+    font-size: 11px;
+    font-weight: 700;
+}
+
+/* 対応できる人数より多く必要な区間 */
+.schedule-histogram-bar.short {
+    background: var(--schedule-short);
+}
+
+.schedule-histogram-name .schedule-histogram-shortage {
+    color: var(--schedule-short);
+    font-weight: 600;
+}
+
+/* 対応できる人数の点線（横の線と、人数が変わるところの縦の線）。カーソルの操作は下の棒に通す */
+.schedule-availability,
+.schedule-availability-step {
+    position: absolute;
+    z-index: 1;
+    pointer-events: none;
+}
+
+.schedule-availability {
+    height: 0;
+    margin-bottom: -1px;
+    border-top: 2px dashed var(--schedule-available);
+}
+
+.schedule-availability-step {
+    width: 0;
+    margin-left: -1px;
+    border-left: 2px dashed var(--schedule-available);
+}
+
+/* グラフの一番上の人数（棒と点線で同じ目盛り） */
+.schedule-histogram-scale {
+    position: absolute;
+    top: -16px;
+    left: 4px;
+    color: var(--muted);
+    font-size: 10px;
+    pointer-events: none;
+}
+
+/* カーソルを合わせた区間の説明。選んだ棒のすぐ上に出す（高い棒のときは、上の行に重ねる） */
+.schedule-histogram-tip {
+    position: absolute;
+    z-index: 2;
+    max-width: 260px;
+    padding: 5px 8px;
+    border-radius: 6px;
+    background: var(--ink);
+    color: white;
+    font-size: 11px;
+    line-height: 1.4;
+    pointer-events: none;
+    transform: translateX(-50%);
+}
+
+.schedule-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    margin: 6px 22px 10px;
+    color: var(--muted);
+    font-size: 12px;
+}
+
+.schedule-legend-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.schedule-legend-item i {
+    width: 12px;
+    height: 12px;
+    border-radius: 3px;
+}
+
+.schedule-legend-item.period i { background: var(--schedule-period); }
+.schedule-legend-item.raffle i { background: var(--schedule-raffle); }
+.schedule-legend-item.task i { background: var(--schedule-task); }
+.schedule-legend-item.available i {
+    width: 16px;
+    height: 0;
+    border-top: 2px dashed var(--schedule-available);
+    border-radius: 0;
+}
+
+.schedule-table tr.short td {
+    color: var(--schedule-short);
+}
+
+.schedule-table {
+    margin: 12px 22px 0;
+    font-size: 12px;
+}
+
+.schedule-table summary {
+    color: var(--blue);
+    cursor: pointer;
 }
 
 .settings-form .settings-group {
