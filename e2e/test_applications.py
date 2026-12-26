@@ -107,6 +107,79 @@ def test_user_sees_open_raffle_and_applies_then_cancels(driver, db, make_user, p
     assert applications_in_db(db, login_id) == []
 
 
+
+
+def my_state(driver, application_id):
+    """「自分の応募と担当」の、その応募の状態（data-state）。表になければ None"""
+    badges = driver.find_elements(
+        By.CSS_SELECTOR, f'#my-applications tr[data-application-id="{application_id}"] .status-badge')
+    return (badges[0].get_attribute("data-state"), badges[0].text) if badges else None
+
+
+def insert_assignment(db, user, task_set, raffle, status):
+    return db.execute(
+        "INSERT INTO assignment (user_id, task_set_id, raffle_id, status) VALUES (%s, %s, %s, %s) RETURNING id",
+        (user, task_set, raffle, status),
+    ).fetchone()["id"]
+
+
+def test_user_sees_own_application_states(driver, db, make_user, period):
+    """自分の応募と担当: 応募すると「応募中」、抽選の受付が終わると「結果待ち」。終わった任務は、チェックボックスで出す"""
+    login_id = make_user()
+    uid = user_id(db, login_id)
+    now = now_in_db(db)
+    # 抽選の結果は、まだ作っていないので直接入れる: C に当選。終わった任務を 1 件完了
+    won = insert_assignment(db, uid, period["task_sets"]["C"], period["raffle"], "Selected")
+    past_task = db.execute(
+        "INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+        "SELECT task_type_id, period_id, 1, %s, %s FROM task_set WHERE id = %s RETURNING id",
+        (now - timedelta(hours=2), now - timedelta(hours=1), period["task_sets"]["C"]),
+    ).fetchone()["id"]
+    done = insert_assignment(db, uid, past_task, None, "Completed")
+
+    _, wait = open_applications(driver, make_user, login_id)
+    wait_for_rows(wait, period)
+    click_and_wait(driver, wait, row(driver, period, "A").find_element(By.CSS_SELECTOR, "button.primary-btn"))
+    applied = db.execute("SELECT id FROM assignment WHERE user_id = %s AND status = 'Applied'",
+                         (uid,)).fetchone()["id"]
+    wait.until(lambda d: my_state(d, applied) == ("applied", "応募中"))
+    assert my_state(driver, won) == ("selected", "当選")
+    assert my_state(driver, done) is None  # 終わった任務は、初めは出さない
+    driver.find_element(By.ID, "show-finished-applications").click()
+    wait.until(lambda d: my_state(d, done) == ("completed", "完了"))
+
+    # 抽選の受付が終わると「結果待ち」になる（ページを開き直すと読み込み直す）
+    db.execute("UPDATE raffle SET end_dt = LOCALTIMESTAMP - interval '1 minute' WHERE id = %s", (period["raffle"],))
+    driver.find_element(By.CSS_SELECTOR, '.nav-item[data-page="home"]').click()
+    driver.find_element(By.CSS_SELECTOR, '.nav-item[data-page="apply"]').click()
+    wait.until(lambda d: my_state(d, applied) == ("waiting", "結果待ち"))
+
+def test_user_sees_upcoming_raffles_and_periods(driver, db, make_user, period):
+    """これから受付が始まる抽選と、抽選のない期間は、任務と一緒に見られる。応募のボタンはない"""
+    now = now_in_db(db)
+    future = db.execute(
+        "INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING id",
+        (period["id"], now + timedelta(hours=2), now + timedelta(days=1)),
+    ).fetchone()["id"]
+    no_raffle = db.execute(
+        "INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING id",
+        (f"E2E 抽選なし-{uuid.uuid4().hex[:6]}", now + timedelta(days=1), now + timedelta(days=2)),
+    ).fetchone()["id"]
+    _, wait = open_applications(driver, make_user)
+    card = wait.until(EC.visibility_of_element_located(
+        (By.CSS_SELECTOR, f'.application-upcoming[data-period-id="{period["id"]}"]')))
+    assert card.find_elements(By.CSS_SELECTOR, f'.upcoming-details li[data-raffle-id="{future}"]')
+    # 受付中の抽選は「受付中の抽選」にだけ出す
+    assert not card.find_elements(By.CSS_SELECTOR, f'li[data-raffle-id="{period["raffle"]}"]')
+    rows = card.find_elements(By.CSS_SELECTOR, "tbody tr")
+    assert [r.get_attribute("data-task-set-id") for r in rows] == [str(period["task_sets"][k]) for k in "ABC"]
+    assert period["task_name"] in rows[0].text and "3 pt" in rows[0].text
+    assert not card.find_elements(By.TAG_NAME, "button")
+
+    empty = driver.find_element(By.CSS_SELECTOR, f'.application-upcoming[data-period-id="{no_raffle}"]')
+    assert "抽選がありません" in empty.text and "まだ任務がありません" in empty.text
+    assert "追加されることがあります" in empty.text  # まだ始まっていない期間
+
 def test_overlapping_task_is_greyed_out_after_applying(driver, db, make_user, period):
     _, wait = open_applications(driver, make_user)
     wait_for_rows(wait, period)

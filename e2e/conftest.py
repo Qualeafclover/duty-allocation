@@ -88,6 +88,22 @@ def db():
         yield conn
 
 
+@pytest.fixture(scope="session", autouse=True)
+def demo_mode():
+    """テストは、デモモード（`make up DEMO=1`）で作るサンプルユーザー（alice、admin など）を使う。
+    いなければ、すべてのテストが失敗する前に、理由を出して止める。
+    また、テストは実際の時刻（パソコンの時計や LOCALTIMESTAMP）で日時を決めるので、
+    デモ用の時計で時間をずらしていたら、始める前に実際の時刻に戻す"""
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM users WHERE login_id = 'alice'").fetchone() is None:
+            pytest.exit(
+                "サンプルユーザー（alice など）がいません。E2E テストの前に、別のターミナルで "
+                "`make up DEMO=1` を実行してください（`make up` だけでは、サンプルユーザーは作られません）",
+                returncode=1,
+            )
+        conn.execute("UPDATE demo_clock SET offset_interval = '0'")
+
+
 E2E_PASSWORD = "e2e-password"
 
 

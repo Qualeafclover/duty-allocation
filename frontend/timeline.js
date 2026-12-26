@@ -51,7 +51,9 @@
 
     // root の中にタイムラインを作る。meId を渡すと、その人の行を「あなた」として目立たせる
     window.createUnavailableTimeline = (root, { meId = null } = {}) => {
-        let start = weekStart(nowInJapan());
+        // 表示している週の始まり。最初に読み込むときに今週にする
+        // （ページを開いた直後は、デモ用の時計の時刻がまだ分からないことがあるため）
+        let start = null;
         let request = 0;  // 古い読み込みの結果で、新しい表示を上書きしないための番号
 
         const toolbar = element("div", "timeline-toolbar");
@@ -142,6 +144,8 @@
         }
 
         async function refresh() {
+            await demoClockReady;
+            start ??= weekStart(nowInJapan());
             const current = ++request;
             const end = new Date(start.getTime() + WEEK);
             const params = new URLSearchParams({ start: toDateTimeValue(start), end: toDateTimeValue(end) });

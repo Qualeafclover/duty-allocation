@@ -6,7 +6,9 @@
   - 担当が決まっている（Selected の）任務と時間が重なるもの
   - 応募中（Applied の）ほかの任務と時間が重なるもの（詳細設定でオフにできる）
 - 取り消しは、その抽選の受付中だけ。行を削除する（抽選の前なので、辞退の記録は残さない）
-- 「前の抽選の結果が出るまで、次の抽選に応募できない」は、抽選の処理を作るときに加える"""
+- 「前の抽選の結果が出るまで、次の抽選に応募できない」は、抽選の処理を作るときに加える
+- これから受付が始まる抽選と、抽選のない期間も、任務と一緒に見られる（応募はまだできない）
+- 自分の応募と担当の一覧で、抽選の受付が終わったあとの状態（結果待ち、当選、落選など）も見られる"""
 from fastapi import APIRouter, Cookie, HTTPException
 from pydantic import BaseModel
 from sqlalchemy import text
@@ -37,7 +39,7 @@ def open_raffles(conn):
     return conn.execute(text(
         "SELECT f.id, f.period_id, p.name AS period_name, f.start_dt, f.end_dt "
         "FROM raffle f JOIN period p ON p.id = f.period_id "
-        "WHERE f.start_dt <= LOCALTIMESTAMP AND LOCALTIMESTAMP < f.end_dt "
+        "WHERE f.start_dt <= app_now() AND app_now() < f.end_dt "
         "ORDER BY f.end_dt, f.id"
     )).all()
 
@@ -45,7 +47,7 @@ def open_raffles(conn):
 def get_open_raffle(conn, raffle_id):
     raffle = conn.execute(
         text("SELECT id, period_id, start_dt, end_dt, "
-             "start_dt <= LOCALTIMESTAMP AND LOCALTIMESTAMP < end_dt AS is_open "
+             "start_dt <= app_now() AND app_now() < end_dt AS is_open "
              "FROM raffle WHERE id = :id"),
         {"id": raffle_id},
     ).first()
@@ -109,6 +111,74 @@ def list_open_applications(conn, user_id):
     return raffles
 
 
+def list_upcoming(conn):
+    """これからの抽選・期間（まだ応募できないもの）。終わっていない期間のうち、次のどちらかのもの
+    - これから受付が始まる抽選がある
+    - 抽選が 1 回もない（期間終了後に、すべての任務を割り当てる）
+
+    期間ごとに、これからの抽選と、任務の一覧を付ける。まだ応募できないので、
+    自分の応募や応募できない理由は付けない（受付が始まるまでに変わることがあるため）"""
+    periods = []
+    for period in conn.execute(text(
+        "SELECT p.id, p.name, p.start_dt, p.end_dt, p.start_dt <= app_now() AS has_started "
+        "FROM period p WHERE p.end_dt > app_now() "
+        "AND (EXISTS (SELECT 1 FROM raffle f WHERE f.period_id = p.id AND f.start_dt > app_now()) "
+        "OR NOT EXISTS (SELECT 1 FROM raffle f WHERE f.period_id = p.id)) "
+        "ORDER BY p.start_dt, p.id"
+    )):
+        raffles = conn.execute(
+            text("SELECT id, start_dt, end_dt FROM raffle "
+                 "WHERE period_id = :period_id AND start_dt > app_now() ORDER BY start_dt, id"),
+            {"period_id": period.id},
+        ).all()
+        task_sets = conn.execute(
+            text("SELECT s.id, t.name AS task_name, t.points, s.manpower_need, s.start_dt, s.end_dt "
+                 "FROM task_set s JOIN task_type t ON t.id = s.task_type_id "
+                 "WHERE s.period_id = :period_id ORDER BY s.start_dt, s.id"),
+            {"period_id": period.id},
+        ).all()
+        periods.append({**period._mapping,
+                        "raffles": [row._asdict() for row in raffles],
+                        "task_sets": [row._asdict() for row in task_sets]})
+    return periods
+
+
+def application_state(row):
+    """画面に出す状態。assignment.status に、抽選の受付中かどうかと、強制割り当てかどうかを加えたもの
+    - applied: 応募した（抽選の受付中。取り消せる）
+    - waiting: 応募した（抽選の受付が終わり、結果を待っている）
+    - selected: 抽選で当選した
+    - assigned: 期間の終わりに強制的に割り当てられた（raffle_id が NULL）
+    - rejected: 落選した
+    - completed: 完了した
+    - withdrawn: 辞退した（withdrawn_dt が入っている）"""
+    if row.withdrawn_dt is not None or row.status == "Withdrawn":
+        return "withdrawn"
+    if row.status == "Applied":
+        return "applied" if row.raffle_is_open else "waiting"
+    if row.status == "Selected":
+        return "assigned" if row.raffle_id is None else "selected"
+    return row.status.lower()
+
+
+def list_my_applications(conn, user_id):
+    """自分の応募と担当（assignment）の一覧。任務の始まる順（同じ任務なら抽選の順。強制割り当ては最後）。
+    has_ended は、任務の時間が終わったか（画面では、終わったものを初めは隠す）"""
+    rows = conn.execute(
+        text("SELECT a.id, a.status, a.withdrawn_dt, a.raffle_id, "
+             "f.start_dt AS raffle_start_dt, f.end_dt AS raffle_end_dt, "
+             "COALESCE(f.start_dt <= app_now() AND app_now() < f.end_dt, false) AS raffle_is_open, "
+             "p.name AS period_name, s.id AS task_set_id, t.name AS task_name, t.points, "
+             "s.start_dt, s.end_dt, s.end_dt <= app_now() AS has_ended "
+             "FROM assignment a JOIN task_set s ON s.id = a.task_set_id "
+             "JOIN task_type t ON t.id = s.task_type_id JOIN period p ON p.id = s.period_id "
+             "LEFT JOIN raffle f ON f.id = a.raffle_id "
+             "WHERE a.user_id = :user_id ORDER BY s.start_dt, s.id, f.start_dt NULLS LAST, a.id"),
+        {"user_id": user_id},
+    ).all()
+    return [{**row._asdict(), "state": application_state(row)} for row in rows]
+
+
 def apply(conn, user_id, body):
     """応募する。呼ぶ側がトランザクションを開く。作った応募の ID を返す"""
     # 同時に送られた 2 件の応募が、どちらも重なりの確認を通ってしまわないようにする
@@ -143,7 +213,7 @@ def cancel(conn, user_id, application_id):
     lock_user(conn, user_id)
     application = conn.execute(
         text("SELECT a.status, a.withdrawn_dt, "
-             "f.start_dt <= LOCALTIMESTAMP AND LOCALTIMESTAMP < f.end_dt AS is_open "
+             "f.start_dt <= app_now() AND app_now() < f.end_dt AS is_open "
              "FROM assignment a JOIN raffle f ON f.id = a.raffle_id "
              "WHERE a.id = :id AND a.user_id = :user_id"),
         {"id": application_id, "user_id": user_id},
@@ -160,6 +230,20 @@ def read_open_applications(session: str | None = Cookie(default=None)):
     user = require_regular_user(session)
     with engine.connect() as conn:
         return list_open_applications(conn, user.id)
+
+
+@router.get("/api/me/applications/upcoming")
+def read_upcoming_applications(session: str | None = Cookie(default=None)):
+    require_regular_user(session)
+    with engine.connect() as conn:
+        return list_upcoming(conn)
+
+
+@router.get("/api/me/applications")
+def read_my_applications(session: str | None = Cookie(default=None)):
+    user = require_regular_user(session)
+    with engine.connect() as conn:
+        return list_my_applications(conn, user.id)
 
 
 @router.post("/api/me/applications", status_code=201)

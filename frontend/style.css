@@ -9,6 +9,7 @@
  *  5. ログイン画面
  *  6. マイページ
  *  7. スマートフォン・タブレット
+ *  8. デモ用の時計（`make up DEMO=1` のときだけ使う）
  */
 
 
@@ -1573,6 +1574,17 @@ tr.inactive .user-avatar {
     color: var(--blue);
 }
 
+/* 結果待ち・完了（マイページの「自分の応募と担当」） */
+.status-badge.waiting {
+    background: #fff4d6;
+    color: #8a5a00;
+}
+
+.status-badge.completed {
+    background: #eef0f4;
+    color: var(--ink);
+}
+
 /* ===== 詳細設定 ===== */
 
 .settings-form {
@@ -1697,11 +1709,13 @@ tr.selected td {
 
 /* ===== 任務の応募（マイページ） ===== */
 
-.application-raffle + .application-raffle {
+.application-raffle + .application-raffle,
+.application-upcoming + .application-upcoming {
     border-top: 1px solid var(--line);
 }
 
-.application-raffle .table-toolbar {
+.application-raffle .table-toolbar,
+.application-upcoming .table-toolbar {
     padding-top: 18px;
 }
 
@@ -1743,6 +1757,181 @@ tr.applied td {
     text-align: right;
 }
 
+/* 「自分の応募と担当」。抽選の列は、期間の名前の下に受付の日時を小さく出す */
+.application-raffle-cell small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+tr.finished td {
+    color: var(--muted);
+}
+
+/* 「これからの抽選・期間」の、抽選の受付の日時とお知らせ */
+.upcoming-details {
+    margin: 0;
+    padding: 14px 22px;
+    list-style: none;
+    font-size: 12px;
+}
+
+.upcoming-details li + li {
+    margin-top: 4px;
+}
+
+.upcoming-details .muted {
+    color: var(--muted);
+}
+
+/* 応募・取り消しの結果のメッセージ。「受付中の抽選」の見出しとの間をあける */
 #task-applications > .form-message {
-    margin: 0 22px 8px;
+    margin: 16px 22px 8px;
+}
+
+
+/* ===== 8. デモ用の時計 ===== */
+
+/* ページの一番上の帯。実際の時刻ではないことが、ひと目で分かる色にする */
+.demo-clock-banner {
+    padding: 8px 16px;
+    border-bottom: 1px solid #f0d48a;
+    background: #fff4d6;
+    color: #6b4800;
+    font-size: 12px;
+    text-align: center;
+}
+
+.demo-clock-banner strong {
+    font-variant-numeric: tabular-nums;
+}
+
+.demo-clock-banner a {
+    margin-left: 10px;
+    color: #6b4800;
+    font-weight: 700;
+}
+
+/* ログイン画面とデモ用の時計の画面は、カードを中央に置くので、帯は上に重ねる */
+.auth-page .demo-clock-banner {
+    position: absolute;
+    top: 0;
+    right: 0;
+    left: 0;
+}
+
+/* ログイン画面の「デモ用の時計」ボタン */
+.demo-clock-link {
+    display: block;
+    margin-top: 10px;
+    text-align: center;
+    text-decoration: none;
+}
+
+.clock-card {
+    width: min(100%, 460px);
+}
+
+.clock-message {
+    color: var(--muted);
+    font-size: 12px;
+    text-align: center;
+}
+
+.clock-message code,
+.clock-notes code {
+    padding: 2px 6px;
+    border-radius: 5px;
+    background: #f2f4f8;
+    color: var(--ink);
+}
+
+.clock-now {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    padding: 18px;
+    border-radius: 11px;
+    background: #fff4d6;
+    color: #6b4800;
+}
+
+.clock-now small {
+    font-size: 11px;
+    font-weight: 700;
+}
+
+.clock-now strong {
+    font-size: 26px;
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.clock-now span {
+    font-size: 12px;
+}
+
+.clock-real {
+    margin: 10px 0 20px;
+    color: var(--muted);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+}
+
+.clock-shift {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 8px;
+    margin-bottom: 20px;
+}
+
+.clock-set {
+    display: grid;
+    grid-template-columns: 1fr 1fr auto;
+    align-items: end;
+    gap: 8px;
+    margin-bottom: 10px;
+}
+
+.clock-set .field {
+    margin: 0;
+}
+
+.clock-set .primary-btn {
+    height: 41px;
+}
+
+.clock-notes {
+    margin: 6px 0 0;
+    padding-left: 18px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.7;
+}
+
+.clock-back {
+    display: block;
+    margin-top: 18px;
+    color: var(--blue);
+    font-size: 12px;
+    text-align: center;
+    text-decoration: none;
+}
+
+/* 画面が狭いときは、「この日時にする」ボタンを入力欄の下に置く */
+@media (max-width: 480px) {
+    .clock-now strong {
+        font-size: 21px;
+    }
+
+    .clock-set {
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .clock-set .primary-btn {
+        grid-column: 1 / -1;
+    }
 }

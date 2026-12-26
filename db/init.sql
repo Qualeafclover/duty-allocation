@@ -1,7 +1,9 @@
 -- テーブルの関係と、割り当て・抽選の流れは docs/database.md を見てください。
 --
 -- 日時はすべてタイムゾーンなしの日本時間で保存する（例: 2026-12-01 09:00:00）。
--- 現在時刻は now() ではなく LOCALTIMESTAMP を使う（docker-compose.yml でデータベースを Asia/Tokyo にしている）
+-- 現在時刻は now() ではなく app_now() を使う（下の demo_clock を見てください）。
+-- ログインのセッションの期限だけは、実際の時刻の LOCALTIMESTAMP を使う
+-- （docker-compose.yml でデータベースを Asia/Tokyo にしているので、どちらも日本時間）
 -- start_dt〜end_dt の期間は、start_dt を含み end_dt を含まない（9:00〜12:00 と 12:00〜15:00 は重ならない）
 
 -- ユーザー（一般ユーザー、管理者、マスター管理者）
@@ -44,6 +46,19 @@ CREATE TABLE app_settings (
     reject_overlapping_application BOOLEAN NOT NULL DEFAULT true
 );
 INSERT INTO app_settings (id) VALUES (1);
+
+-- デモ用の時計（`make up DEMO=1` のときだけ変えられる）で、アプリの時刻を実際の時刻からずらす時間。
+-- 行は id = 1 の 1 行だけ。DEMO=1 なしで起動すると、バックエンドが 0 に戻す
+CREATE TABLE demo_clock (
+    id INTEGER PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    offset_interval INTERVAL NOT NULL DEFAULT '0'
+);
+INSERT INTO demo_clock (id) VALUES (1);
+
+-- アプリの現在時刻（日本時間）。抽選の受付、期間が始まったか、非番の日程が過去か などは、すべてこれで決める。
+-- ふだんは LOCALTIMESTAMP と同じ
+CREATE FUNCTION app_now() RETURNS TIMESTAMP LANGUAGE sql STABLE
+    AS $$ SELECT LOCALTIMESTAMP + offset_interval FROM demo_clock WHERE id = 1 $$;
 
 -- drand（https://docs.drand.love）から取得する乱数。抽選（raffle）1 回につき 1 行と、
 -- 期間（period）の強制割り当てのタイブレークに 1 行使う。
@@ -163,7 +178,7 @@ CREATE TABLE unavailable (
 CREATE TABLE log (
     id SERIAL PRIMARY KEY,
     event_name TEXT NOT NULL,
-    log_dt TIMESTAMP NOT NULL DEFAULT LOCALTIMESTAMP,
+    log_dt TIMESTAMP NOT NULL DEFAULT app_now(),
     -- この日時から公開する（予定）
     reveal_dt TIMESTAMP,
     details TEXT

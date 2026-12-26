@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>デモ用の時計 | 納得のできる抽選システム</title>
+    <link rel="stylesheet" href="/style.css">
+</head>
+
+<!-- デモ用の時計。`make up DEMO=1` で起動したときだけ使える。ログインしていなくても開ける -->
+<body class="auth-page" data-demo-clock-page>
+
+    <main class="auth-card clock-card">
+        <div class="auth-brand">
+            <div class="brand-mark">時</div>
+            <div>
+                <h1>デモ用の時計</h1>
+                <p>発表やテストのために、アプリの時刻を進めたり戻したりします</p>
+            </div>
+        </div>
+
+        <p id="clock-loading" class="clock-message">読み込み中…</p>
+
+        <div id="clock-disabled" class="clock-message" hidden>
+            <p>デモ用の時計は有効になっていません。</p>
+            <p><code>make up DEMO=1</code> で起動すると使えます。</p>
+        </div>
+
+        <div id="clock-panel" hidden>
+            <div class="clock-now">
+                <small>アプリの時刻</small>
+                <strong id="clock-now"></strong>
+                <span id="clock-offset"></span>
+            </div>
+            <p class="clock-real">実際の時刻: <span id="clock-real"></span></p>
+
+            <div class="clock-shift">
+                <button type="button" class="secondary-btn" data-seconds="-600">−10 分</button>
+                <button type="button" class="secondary-btn" data-seconds="-3600">−1 時間</button>
+                <button type="button" class="secondary-btn" data-seconds="-86400">−1 日</button>
+                <button type="button" class="secondary-btn" data-seconds="600">+10 分</button>
+                <button type="button" class="secondary-btn" data-seconds="3600">+1 時間</button>
+                <button type="button" class="secondary-btn" data-seconds="86400">+1 日</button>
+            </div>
+
+            <form id="clock-form" class="clock-set">
+                <div class="field">
+                    <label for="clock-date">日付</label>
+                    <input type="date" id="clock-date" name="date" min="2000-01-01" max="2099-12-31" required>
+                </div>
+                <div class="field">
+                    <label for="clock-time">時刻</label>
+                    <input type="time" id="clock-time" name="time" required>
+                </div>
+                <button type="submit" class="primary-btn">この日時にする</button>
+            </form>
+
+            <button type="button" id="clock-reset" class="secondary-btn block-btn">実際の時刻に戻す</button>
+            <p id="clock-error" class="form-error" role="alert"></p>
+
+            <ul class="clock-notes">
+                <li>抽選の受付、期間が始まったか、非番の日程が過去か などは、すべてこの時刻で決まります。すべての人に同じ時刻が使われます。</li>
+                <li>時間を戻すと、データの日時が前後することがあります（ログインした日時が「今」より後になる など）。</li>
+                <li>時刻はデータベースに保存されるので、サーバーを再起動しても残ります。<code>make up</code>（DEMO=1 なし）で起動すると、実際の時刻に戻ります。</li>
+                <li>ログインの有効期限は実際の時刻で決まるので、時間を進めてもログアウトはされません。</li>
+                <li>開いているほかのページは、30 秒以内に新しい時刻に追いつきます。すぐに合わせるには、ページを読み込み直してください。</li>
+            </ul>
+        </div>
+
+        <a href="/" class="clock-back">← アプリに戻る</a>
+    </main>
+
+    <script src="/dates.js"></script>
+    <script src="/demo_clock.js"></script>
+    <script>
+        // 日時の関数（parseDateTime、toDateValue など）は /dates.js に、
+        // 時計の関数（fetchDemoClock、describeDemoOffset など）は /demo_clock.js にある
+        const panel = document.getElementById("clock-panel");
+        const error = document.getElementById("clock-error");
+        const buttons = () => panel.querySelectorAll("button");
+        // ずらしている時間（秒）。実際の時刻は、アプリの時刻からこれを引いて出す（サーバーの時計に合わせるため）
+        let offsetSeconds = 0;
+
+        function render() {
+            const now = nowInJapan();
+            document.getElementById("clock-now").textContent = formatDateTimeWithSeconds(now);
+            document.getElementById("clock-real").textContent =
+                formatDateTimeWithSeconds(new Date(now.getTime() - offsetSeconds * 1000));
+        }
+
+        function apply(state) {
+            applyDemoClock(state);
+            offsetSeconds = state.offset_seconds;
+            document.getElementById("clock-offset").textContent = describeDemoOffset(offsetSeconds);
+            render();
+        }
+
+        async function errorMessage(response) {
+            const body = await response.json().catch(() => ({}));
+            // 文字列でない detail は、入力の形が違うとき（FastAPI の検証エラー）
+            return typeof body.detail === "string" ? body.detail : "日時を正しく入力してください";
+        }
+
+        async function change(method, url, body) {
+            error.textContent = "";
+            for (const button of buttons()) button.disabled = true;
+            try {
+                const response = await fetch(url, {
+                    method,
+                    headers: { "Content-Type": "application/json" },
+                    body: body && JSON.stringify(body),
+                });
+                if (response.ok) apply(await response.json());
+                else error.textContent = await errorMessage(response);
+            } catch {
+                error.textContent = "サーバーに接続できませんでした";
+            }
+            for (const button of buttons()) button.disabled = false;
+        }
+
+        for (const button of panel.querySelectorAll("[data-seconds]")) {
+            button.addEventListener("click", () => {
+                change("POST", "/api/demo-clock/shift", { seconds: Number(button.dataset.seconds) });
+            });
+        }
+
+        document.getElementById("clock-form").addEventListener("submit", (event) => {
+            event.preventDefault();
+            const form = event.currentTarget;
+            change("PUT", "/api/demo-clock", { now: `${form.elements.date.value}T${form.elements.time.value}:00` });
+        });
+
+        document.getElementById("clock-reset").addEventListener("click", () => change("DELETE", "/api/demo-clock"));
+
+        demoClockReady.then((state) => {
+            document.getElementById("clock-loading").hidden = true;
+            if (!state) {
+                document.getElementById("clock-disabled").hidden = false;
+                return;
+            }
+            apply(state);
+            // 日時の入力欄は、最初に今のアプリの時刻を入れておく
+            const form = document.getElementById("clock-form");
+            form.elements.date.value = toDateValue(nowInJapan());
+            form.elements.time.value = toTimeValue(nowInJapan());
+            panel.hidden = false;
+            setInterval(render, 1000);
+            // ほかのタブや画面で時刻を変えたときも、追いつくように読み直す
+            keepDemoClockInSync(apply);
+        });
+    </script>
+
+</body>
+</html>

@@ -1,9 +1,23 @@
 // ===== 任務の応募（マイページの「任務の応募」） =====
 // 受付中の抽選ごとに、その期間の任務を表にして、応募・取り消しのボタンを出す。
 // 応募できるかどうかはサーバーが決める（ここではサーバーが返した理由を表示するだけ）。
+// mine を渡すと、そこに「自分の応募と担当」（抽選の結果も含む）を表示する。終わった任務は、
+// showFinished（チェックボックス）がオンのときだけ出す。
+// upcoming を渡すと、そこに「これからの抽選・期間」（まだ応募できない）を、期間ごとに表示する。
 // dates.js を先に読み込んでおくこと
 
-function createTaskApplications(root, { onChange } = {}) {
+// 「自分の応募と担当」の状態（サーバーの application_state）→ 画面に出す名前と、バッジの色
+const APPLICATION_STATES = {
+    applied: ["応募中", "applied"],
+    waiting: ["結果待ち", "waiting"],
+    selected: ["当選", "won"],
+    assigned: ["割り当て", "won"],
+    rejected: ["落選", "lost"],
+    completed: ["完了", "completed"],
+    withdrawn: ["辞退", "lost"],
+};
+
+function createTaskApplications(root, { mine, showFinished, upcoming, onChange } = {}) {
     const message = document.createElement("p");
     message.className = "form-message";
     message.setAttribute("role", "status");
@@ -13,6 +27,7 @@ function createTaskApplications(root, { onChange } = {}) {
     root.replaceChildren(message, list);
 
     let requestCount = 0;  // 古い読み込みの結果で、新しい表示を上書きしないため
+    let myApplications = [];  // 「自分の応募と担当」。チェックボックスを切り替えたら、読み込み直さずに描き直す
 
     function showMessage(text, error = false) {
         message.textContent = text;
@@ -117,20 +132,118 @@ function createTaskApplications(root, { onChange } = {}) {
             card.append(empty);
             return card;
         }
+        card.append(taskTable(raffle.task_sets, (row, taskSet) => {
+            if (taskSet.application_id !== null) row.className = "applied";
+            row.append(actionCell(raffle, taskSet));
+        }));
+        return card;
+    }
+
+    // 任務の表。addAction を渡すと、右端に「応募」の列を足す（addAction は行に列を足す関数）
+    function taskTable(taskSets, addAction) {
         const table = document.createElement("table");
         table.innerHTML = "<thead><tr><th>任務</th><th>日時</th><th>ポイント</th><th>必要な人数</th>"
-            + "<th class=\"align-right\">応募</th></tr></thead>";
+            + (addAction ? "<th class=\"align-right\">応募</th>" : "") + "</tr></thead>";
         const body = document.createElement("tbody");
-        for (const taskSet of raffle.task_sets) {
+        for (const taskSet of taskSets) {
             const row = document.createElement("tr");
             row.dataset.taskSetId = taskSet.id;
-            if (taskSet.application_id !== null) row.className = "applied";
             row.append(
                 cell(taskSet.task_name, "application-task"),
                 cell(formatRange(taskSet)),
                 cell(`${taskSet.points} pt`, "points"),
                 cell(`${taskSet.manpower_need} 人`),
-                actionCell(raffle, taskSet),
+            );
+            addAction?.(row, taskSet);
+            body.append(row);
+        }
+        table.append(body);
+        const scroll = document.createElement("div");
+        scroll.className = "table-scroll";
+        scroll.append(table);
+        return scroll;
+    }
+
+    // これからの抽選・期間（まだ応募できない）。期間ごとに、これからの抽選の日時と、任務を見せる
+    function upcomingCard(period) {
+        const card = document.createElement("article");
+        card.className = "application-upcoming";
+        card.dataset.periodId = period.id;
+        const head = document.createElement("div");
+        head.className = "table-toolbar";
+        const title = document.createElement("div");
+        const name = document.createElement("h2");
+        name.textContent = period.name;
+        const range = document.createElement("p");
+        range.textContent = `期間: ${formatRange(period)}`;
+        title.append(name, range);
+        head.append(title);
+        card.append(head);
+
+        // 抽選の受付の日時と、お知らせを、表の上にまとめて出す
+        const details = document.createElement("ul");
+        details.className = "upcoming-details";
+        function addLine(text, className) {
+            const item = document.createElement("li");
+            item.textContent = text;
+            if (className) item.className = className;
+            details.append(item);
+            return item;
+        }
+        for (const raffle of period.raffles) {
+            addLine(`抽選の受付: ${formatRange(raffle)}`).dataset.raffleId = raffle.id;
+        }
+        if (period.raffles.length === 0) {
+            addLine("この期間には抽選がありません。期間終了後、すべての任務は可能な限りポイントの少ない人へ割り当てます。");
+        }
+        if (period.task_sets.length === 0) addLine("この期間には、まだ任務がありません。", "muted");
+        // 期間が始まるまでは、管理者が抽選や任務を足せる（docs/database.md の「期間が始まったら変えない」）
+        if (!period.has_started) addLine("期間が始まるまでは、抽選や任務が追加されることがあります。", "muted");
+        card.append(details);
+        if (period.task_sets.length > 0) card.append(taskTable(period.task_sets));
+        return card;
+    }
+
+    // 自分の応募と担当。終わった任務は「終わった任務も表示」がオンのときだけ出す
+    function renderMine() {
+        if (!mine) return;
+        const rows = myApplications.filter((a) => showFinished?.checked || !a.has_ended);
+        const hiddenCount = myApplications.length - rows.length;
+        if (rows.length === 0) {
+            mine.replaceChildren(hiddenCount
+                ? emptyState("✓", "これからの任務の応募はありません",
+                    `終わった任務が ${hiddenCount} 件あります。「終わった任務も表示」で見られます。`)
+                : emptyState("✓", "まだ応募していません", "抽選に応募すると、ここに状態と結果が表示されます。"));
+            return;
+        }
+        const table = document.createElement("table");
+        table.innerHTML = "<thead><tr><th>任務</th><th>日時</th><th>ポイント</th><th>抽選</th>"
+            + "<th class=\"align-right\">状態</th></tr></thead>";
+        const body = document.createElement("tbody");
+        for (const application of rows) {
+            const row = document.createElement("tr");
+            row.dataset.applicationId = application.id;
+            if (application.has_ended) row.className = "finished";
+            const raffle = cell(application.period_name, "application-raffle-cell");
+            const detail = document.createElement("small");
+            detail.textContent = application.raffle_id === null
+                ? "期間終了後の割り当て"
+                : `抽選の受付: ${formatRange({ start_dt: application.raffle_start_dt, end_dt: application.raffle_end_dt })}`;
+            raffle.append(detail);
+            const [label, color] = APPLICATION_STATES[application.state];
+            const state = document.createElement("td");
+            state.className = "align-right";
+            const badge = document.createElement("span");
+            badge.className = `status-badge ${color}`;
+            badge.dataset.state = application.state;
+            badge.textContent = label;
+            state.append(badge);
+            row.append(
+                cell(application.task_name, "application-task"),
+                cell(formatRange(application)),
+                cell(`${application.points} pt`, "points"),
+                raffle,
+                state,
             );
             body.append(row);
         }
@@ -138,38 +251,57 @@ function createTaskApplications(root, { onChange } = {}) {
         const scroll = document.createElement("div");
         scroll.className = "table-scroll";
         scroll.append(table);
-        card.append(scroll);
-        return card;
+        mine.replaceChildren(scroll);
+    }
+
+    function emptyState(icon, title, text) {
+        const empty = document.createElement("div");
+        empty.className = "empty-state";
+        const mark = document.createElement("div");
+        mark.textContent = icon;
+        const strong = document.createElement("strong");
+        strong.textContent = title;
+        const p = document.createElement("p");
+        p.textContent = text;
+        empty.append(mark, strong, p);
+        return empty;
+    }
+
+    // 一覧を読み込む。{ data }、{ error: 画面に出すメッセージ }、{ loggedOut: true } のどれかを返す
+    async function fetchList(url) {
+        try {
+            const response = await fetch(url);
+            if (response.status === 401) {
+                location.replace("/");
+                return { loggedOut: true };
+            }
+            if (!response.ok) return { error: await errorText(response, "任務の一覧を読み込めませんでした。") };
+            return { data: await response.json() };
+        } catch {
+            return { error: "通信に失敗しました。時間をおいて再度お試しください。" };
+        }
     }
 
     async function refresh() {
         const request = ++requestCount;
-        let response;
-        try {
-            response = await fetch("/api/me/applications/open");
-        } catch {
-            showMessage("通信に失敗しました。時間をおいて再度お試しください。", true);
+        const lists = await Promise.all([
+            fetchList("/api/me/applications/open"),
+            mine ? fetchList("/api/me/applications") : { data: [] },
+            upcoming ? fetchList("/api/me/applications/upcoming") : { data: [] },
+        ]);
+        if (lists.some((result) => result.loggedOut) || request !== requestCount) return;
+        const error = lists.find((result) => result.error)?.error;
+        if (error) {
+            showMessage(error, true);
             return;
         }
-        if (response.status === 401) {
-            location.replace("/");
-            return;
-        }
-        if (!response.ok) {
-            showMessage(await errorText(response, "任務の一覧を読み込めませんでした。"), true);
-            return;
-        }
-        const raffles = await response.json();
-        if (request !== requestCount) return;
-        if (raffles.length === 0) {
-            const empty = document.createElement("div");
-            empty.className = "empty-state";
-            empty.innerHTML = "<div>☷</div><strong>受付中の抽選はありません</strong>"
-                + "<p>抽選の受付が始まると、ここに任務が表示されます。</p>";
-            list.replaceChildren(empty);
-            return;
-        }
-        list.replaceChildren(...raffles.map(raffleCard));
+        const [openList, mineList, upcomingList] = lists;
+        list.replaceChildren(...(openList.data.length ? openList.data.map(raffleCard) : [
+            emptyState("☷", "受付中の抽選はありません", "抽選の受付が始まると、ここに任務が表示されます。")]));
+        upcoming?.replaceChildren(...(upcomingList.data.length ? upcomingList.data.map(upcomingCard) : [
+            emptyState("◷", "これからの抽選・期間はありません", "管理者が期間や抽選を登録すると、ここに表示されます。")]));
+        myApplications = mineList.data;
+        renderMine();
     }
 
     // ページを開き直したときは、前の操作のメッセージを消して読み込み直す
@@ -178,6 +310,7 @@ function createTaskApplications(root, { onChange } = {}) {
         return refresh();
     }
 
+    showFinished?.addEventListener("change", renderMine);
     refresh();
     return { refresh, open };
 }

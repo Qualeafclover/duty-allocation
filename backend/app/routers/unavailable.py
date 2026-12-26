@@ -49,7 +49,7 @@ def check_unavailable_rules(conn, user_id, body, editing=None):
 
 def touches_past(conn, entry):
     """開始日時が現在より前なら、一部でも過去にかかっている（終わった日程も、始まっている日程も含む）"""
-    return entry.start_dt < conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+    return entry.start_dt < conn.execute(text("SELECT app_now()")).scalar()
 
 
 def check_not_past(conn, body, editing):

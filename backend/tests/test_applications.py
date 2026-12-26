@@ -7,7 +7,9 @@ from fastapi import HTTPException
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
-from app.routers.applications import ApplicationCreate, apply, cancel, list_open_applications
+from app.routers.applications import (
+    ApplicationCreate, apply, cancel, list_my_applications, list_open_applications, list_upcoming,
+)
 from app.routers.unavailable import check_no_application_overlap
 
 
@@ -117,6 +119,88 @@ def test_list_shows_my_application_and_conflicts(conn, world):
     others = list_open_applications(conn, world.other_user)
     assert task_row(others, world, "A")["application_id"] is None
     assert task_row(others, world, "B")["conflict"] is None
+
+
+# --- これからの抽選・期間 ---
+
+def add_period(conn, now, name, start, end, raffles=()):
+    """期間と抽選を作る。start、end、raffles の日時は、now からの時間（timedelta）"""
+    period = insert(conn, "INSERT INTO period (name, start_dt, end_dt) VALUES (:n, :s, :e)",
+                    n=name, s=now + start, e=now + end)
+    for raffle_start, raffle_end in raffles:
+        insert(conn, "INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
+               p=period, s=now + raffle_start, e=now + raffle_end)
+    return period
+
+
+def upcoming_by_name(conn, prefix="unit-"):
+    return {p["name"]: p for p in list_upcoming(conn) if p["name"].startswith(prefix)}
+
+
+def test_upcoming_shows_only_raffles_that_have_not_opened(conn, world):
+    period = upcoming_by_name(conn)["unit-期間"]
+    # 受付中（open）と、受付が終わった（closed）抽選は出さない
+    assert [r["id"] for r in period["raffles"]] == [world.raffles["future"]]
+    assert [t["id"] for t in period["task_sets"]] == [world.task_sets[k] for k in "ABCD"]
+    task = period["task_sets"][0]
+    assert (task["task_name"], task["points"], task["manpower_need"]) == ("unit-掃除", 2, 1)
+    # まだ応募できないので、自分の応募や応募できない理由は付けない
+    assert "application_id" not in task and "conflict" not in task
+    assert period["has_started"] is True
+
+
+def test_upcoming_shows_future_periods_and_periods_without_raffles(conn, now):
+    day = timedelta(days=1)
+    add_period(conn, now, "unit-これから", 2 * day, 4 * day, raffles=[(2 * day, 3 * day), (3 * day, 4 * day)])
+    add_period(conn, now, "unit-抽選なし", -day, day)
+    add_period(conn, now, "unit-抽選なし（これから）", day, 2 * day)
+    add_period(conn, now, "unit-抽選が終わった", -2 * day, day, raffles=[(-2 * day, -day)])
+    add_period(conn, now, "unit-終わった", -3 * day, -day)
+    periods = upcoming_by_name(conn)
+    # 始まる順に並ぶ。抽選がすべて始まった期間と、終わった期間は出さない
+    assert list(periods) == ["unit-抽選なし", "unit-抽選なし（これから）", "unit-これから"]
+    assert [r["start_dt"] for r in periods["unit-これから"]["raffles"]] == [now + 2 * day, now + 3 * day]
+    assert periods["unit-これから"]["has_started"] is False
+    assert periods["unit-抽選なし"]["raffles"] == [] and periods["unit-抽選なし"]["has_started"] is True
+    assert periods["unit-抽選なし（これから）"]["task_sets"] == []
+
+
+# --- 自分の応募と担当 ---
+
+def my_states(conn, world, user=None):
+    """自分の応募と担当の一覧を、(任務, 抽選, 状態) の組にする。任務と抽選は world のキー"""
+    tasks = {v: k for k, v in world.task_sets.items()}
+    raffles = {v: k for k, v in world.raffles.items()}
+    return [(tasks[a["task_set_id"]], raffles.get(a["raffle_id"]), a["state"])
+            for a in list_my_applications(conn, user or world.user)]
+
+
+def test_my_applications_show_state_after_the_raffle_closes(conn, world):
+    apply(conn, world.user, body(world, "A"))  # 受付中
+    add_assignment(conn, world, "A", "Applied")  # 受付が終わった抽選（closed）。結果待ち
+    add_assignment(conn, world, "B", "Rejected")
+    add_assignment(conn, world, "C", "Selected")
+    add_assignment(conn, world, "D", "Selected", raffle=None)  # 強制割り当て
+    add_assignment(conn, world, "D", "Selected", withdrawn=True)
+    # 任務の始まる順。同じ任務なら抽選の順で、強制割り当ては最後
+    assert my_states(conn, world) == [
+        ("A", "closed", "waiting"), ("A", "open", "applied"), ("B", "closed", "rejected"),
+        ("C", "closed", "selected"), ("D", "closed", "withdrawn"), ("D", None, "assigned"),
+    ]
+    rows = list_my_applications(conn, world.user)
+    assert (rows[0]["task_name"], rows[0]["points"], rows[0]["period_name"]) == ("unit-掃除", 2, "unit-期間")
+    assert rows[0]["raffle_end_dt"] is not None and rows[-1]["raffle_end_dt"] is None
+    # ほかの人の応募は見えない
+    assert my_states(conn, world, world.other_user) == []
+
+
+def test_my_applications_mark_finished_tasks(conn, world, now):
+    add_assignment(conn, world, "A", "Completed")
+    conn.execute(text("UPDATE task_set SET start_dt = :s, end_dt = :e WHERE id = :id"),
+                 {"s": now - timedelta(hours=2), "e": now - timedelta(hours=1), "id": world.task_sets["A"]})
+    add_assignment(conn, world, "B", "Selected")
+    rows = list_my_applications(conn, world.user)
+    assert [(r["state"], r["has_ended"]) for r in rows] == [("completed", True), ("selected", False)]
 
 
 # --- 応募 ---

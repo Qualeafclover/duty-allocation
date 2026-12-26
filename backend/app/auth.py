@@ -55,20 +55,25 @@ def create_session(conn, user_id):
         ),
         {"token_hash": _hash_token(token), "user_id": user_id, "lifetime": SESSION_LIFETIME},
     )
-    conn.execute(text("UPDATE users SET last_login_dt = LOCALTIMESTAMP WHERE id = :user_id"), {"user_id": user_id})
+    # セッションの期限は実際の時刻（LOCALTIMESTAMP）で決めるが、ログインした日時はアプリの時刻（app_now()）で残す。
+    # デモ用の時計（`make up DEMO=1`）で時間を進めても、ログアウトされないようにするため
+    conn.execute(text("UPDATE users SET last_login_dt = app_now() WHERE id = :user_id"), {"user_id": user_id})
     return token
 
 
 def get_session_user(conn, token):
     """トークンに対応するログイン中のユーザーを返す。トークンが無効・期限切れ、
-    またはユーザーが無効にされていれば None"""
+    またはユーザーが無効にされていれば None。
+    期限切れかどうかは実際の時刻で決める。画面に出すログイン日時と有効期限は、
+    デモ用の時計でずらしている時間を足して、アプリの時刻に合わせる"""
     if not token:
         return None
     return conn.execute(
         text(
             "SELECT u.id, u.login_id, u.name, u.role, u.task_points, "
-            "       s.created_dt AS login_dt, s.expires_dt, s.previous_login_dt "
-            "FROM sessions s JOIN users u ON u.id = s.user_id "
+            "       s.created_dt + c.offset_interval AS login_dt, s.expires_dt + c.offset_interval AS expires_dt, "
+            "       s.previous_login_dt "
+            "FROM sessions s JOIN users u ON u.id = s.user_id CROSS JOIN demo_clock c "
             "WHERE s.token_hash = :token_hash AND s.expires_dt > LOCALTIMESTAMP AND u.is_active"
         ),
         {"token_hash": _hash_token(token)},

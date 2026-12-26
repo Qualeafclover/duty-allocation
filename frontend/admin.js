@@ -571,6 +571,8 @@ $("logoutButton").addEventListener("click", async () => { await fetch("/api/logo
 
 async function initialize() {
     try {
+        // デモ用の時計を使っていれば、その時刻（nowInJapan()）が分かってから表示する
+        await demoClockReady;
         const response = await fetch("/api/me");
         if (!response.ok) { location.replace("/"); return; }
         me = await response.json();
@@ -586,7 +588,7 @@ async function initialize() {
         document.querySelector(".admin-card strong").textContent = me.name;
         document.querySelector(".admin-card small").textContent = me.login_id;
         $("previousLogin").textContent = me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
-        $("today").textContent = new Date().toLocaleDateString("ja-JP", { timeZone: "Asia/Tokyo", year: "numeric", month: "long", day: "numeric", weekday: "short" });
+        $("today").textContent = nowInJapan().toLocaleDateString("ja-JP", { timeZone: "UTC", year: "numeric", month: "long", day: "numeric", weekday: "short" });
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);
         document.querySelector("#page-dashboard").classList.add("active");

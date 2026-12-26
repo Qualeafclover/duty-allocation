@@ -1,3 +1,5 @@
+from datetime import timedelta
+
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
@@ -98,6 +100,36 @@ def test_missing_time_capsule_table_fails_with_reset_message(conn):
     conn.execute(text("DROP TABLE deadline_time_capsule"))
     with pytest.raises(RuntimeError, match="make reset"):
         check_schema(conn)
+
+
+# --- デモ用の時計 ---
+
+def test_missing_demo_clock_table_fails_with_reset_message(conn):
+    conn.execute(text("DROP TABLE demo_clock"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+def test_missing_app_now_fails_with_reset_message(conn):
+    # log.log_dt の初期値が app_now() を使っているので、CASCADE で初期値ごと消す（ロールバックされる）
+    conn.execute(text("DROP FUNCTION app_now() CASCADE"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+def test_demo_clock_has_exactly_one_row_starting_at_zero(conn):
+    conn.execute(text("UPDATE demo_clock SET offset_interval = DEFAULT"))
+    rows = conn.execute(text("SELECT * FROM demo_clock")).all()
+    assert len(rows) == 1 and rows[0].offset_interval == timedelta(0)
+    with pytest.raises(IntegrityError):
+        conn.execute(text("INSERT INTO demo_clock (id) VALUES (2)"))
+
+
+def test_app_now_adds_the_demo_clock_offset(conn):
+    # 同じトランザクションの中では LOCALTIMESTAMP は変わらないので、ちょうどの差で比べられる
+    assert conn.execute(text("SELECT app_now() = LOCALTIMESTAMP")).scalar()
+    conn.execute(text("UPDATE demo_clock SET offset_interval = '3 days 2 hours'"))
+    assert conn.execute(text("SELECT app_now() - LOCALTIMESTAMP")).scalar() == timedelta(days=3, hours=2)
 
 
 # --- 抽選まわりの制約 ---

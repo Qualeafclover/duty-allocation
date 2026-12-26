@@ -142,6 +142,17 @@
                     <div class="table-toolbar"><div><h2>受付中の抽選</h2><p id="application-rules"></p></div></div>
                     <div id="task-applications"></div>
                 </div>
+                <div class="content-card user-tools">
+                    <div class="table-toolbar">
+                        <div><h2>自分の応募と担当</h2><p>応募した任務の抽選の結果と、担当が決まった任務を確認できます。「結果待ち」は、抽選の受付が終わり、結果が出るのを待っている応募です。</p></div>
+                        <label class="toggle"><input type="checkbox" id="show-finished-applications"> 終わった任務も表示</label>
+                    </div>
+                    <div id="my-applications"></div>
+                </div>
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>これからの抽選・期間</h2><p>まだ応募できません。抽選の受付が始まると、上の「受付中の抽選」に表示されます。</p></div></div>
+                    <div id="upcoming-applications"></div>
+                </div>
             </section>
 
             <section class="page" id="page-timeline">
@@ -181,6 +192,7 @@
     </div>
 
     <script src="/dates.js"></script>
+    <script src="/demo_clock.js"></script>
     <script src="/timeline.js"></script>
     <script src="/applications.js"></script>
     <script>
@@ -189,7 +201,8 @@
         let unavailableEntries = [];
         // 管理者の「詳細設定」のルール。読み込めなかったときは、厳しいほう（どちらも拒否）として表示する
         let settings = { reject_past_unavailable: true, reject_overlapping_unavailable: true, reject_overlapping_application: true };
-        let calendarMonth = new Date(nowInJapan().getUTCFullYear(), nowInJapan().getUTCMonth(), 1);
+        // 非番日時登録のカレンダーで表示している月。load() で、今の月（アプリの時刻）にする
+        let calendarMonth;
 
         function memberRow(user, me) {
             const item = document.createElement("li");
@@ -219,6 +232,9 @@
         }
 
         async function load() {
+            // デモ用の時計を使っていれば、その時刻（nowInJapan()）が分かってから表示する
+            await demoClockReady;
+            calendarMonth = new Date(nowInJapan().getUTCFullYear(), nowInJapan().getUTCMonth(), 1);
             const response = await fetch("/api/me");
             if (!response.ok) {
                 // 未ログイン、またはセッションの期限切れ
@@ -252,7 +268,12 @@
             await loadUnavailable();
             unavailableTimeline = createUnavailableTimeline(document.getElementById("unavailable-timeline"), { meId: me.id });
             showApplicationRules();
-            taskApplications = createTaskApplications(document.getElementById("task-applications"));
+            taskApplications = createTaskApplications(document.getElementById("task-applications"),
+                {
+                    mine: document.getElementById("my-applications"),
+                    showFinished: document.getElementById("show-finished-applications"),
+                    upcoming: document.getElementById("upcoming-applications"),
+                });
 
             document.getElementById("content").hidden = false;
         }

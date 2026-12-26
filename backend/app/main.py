@@ -9,10 +9,16 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import text
 
 from app.db import engine
-from app.routers import account, admins, applications, periods, settings, tasks, timeline, unavailable, users
-from app.seed import seed_sample_users
+from app.routers import (
+    account, admins, applications, demo_clock, periods, settings, tasks, timeline, unavailable, users,
+)
+from app import demo
+from app.seed import seed
 
 ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods, applications]
+# デモ用の時計は、デモモード（`make up DEMO=1`）のときだけ API を作る
+if demo.ENABLED:
+    ROUTERS.append(demo_clock)
 
 # Uvicorn と同じ形式でターミナルに出すため、Uvicorn のロガーを使う
 logger = logging.getLogger("uvicorn.error")
@@ -22,7 +28,9 @@ def check_schema(conn):
     """古い init.sql で作られたデータベースなら、分かりやすいメッセージで止める"""
     has_tables = conn.execute(
         text("SELECT to_regclass('sessions') IS NOT NULL AND to_regclass('app_settings') IS NOT NULL "
-             "AND to_regclass('deadline_time_capsule') IS NOT NULL")
+             "AND to_regclass('deadline_time_capsule') IS NOT NULL AND to_regclass('demo_clock') IS NOT NULL "
+             # アプリの現在時刻を返す関数（デモ用の時計でずらせる）
+             "AND to_regprocedure('app_now()') IS NOT NULL")
     ).scalar()
     has_columns = conn.execute(
         text(
@@ -79,15 +87,23 @@ def check_schema(conn):
 async def lifespan(app):
     with engine.connect() as conn:
         check_schema(conn)
-    if os.environ.get("SEED_SAMPLE_USERS") == "true":
-        with engine.begin() as conn:
-            seed_sample_users(conn)
+    with engine.begin() as conn:
+        demo_clock.reset_unless_enabled(conn)
+    # マスター管理者は必ず作る。デモモードなら、サンプルのユーザーと任務の種類も作る
+    with engine.begin() as conn:
+        seed(conn, demo=demo.ENABLED)
 
     # Uvicorn が表示する 0.0.0.0 はコンテナ内の待ち受けアドレスなので、
     # ブラウザーで開くべき URL を別に案内する
     url = os.environ.get("APP_URL", "http://127.0.0.1:8000")
     line = "=" * 60
-    logger.info(f"{line}\n  起動しました。ブラウザーで次の URL を開いてください:\n    {url}\n{line}")
+    db_viewer_url = os.environ.get("DB_VIEWER_URL", "http://127.0.0.1:8081")
+    demo_note = (
+        "\n  デモモードです（サンプルのユーザーと任務の種類があります）。"
+        f"\n  デモ用の時計:\n    {url}/time.html"
+        f"\n  データベースを見る（読み取り専用）:\n    {db_viewer_url}"
+    ) if demo.ENABLED else ""
+    logger.info(f"{line}\n  起動しました。ブラウザーで次の URL を開いてください:\n    {url}{demo_note}\n{line}")
     yield
 
 
