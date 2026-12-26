@@ -49,7 +49,7 @@ def check_unavailable_rules(conn, user_id, body, editing=None):
 
 def touches_past(conn, entry):
     """開始日時が現在より前なら、一部でも過去にかかっている（終わった日程も、始まっている日程も含む）"""
-    return entry.start_dt < conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+    return entry.start_dt < conn.execute(text("SELECT app_now()")).scalar()
 
 
 def check_not_past(conn, body, editing):
@@ -85,6 +85,28 @@ def check_no_overlap(conn, user_id, body, editing):
         )
 
 
+def check_no_application_overlap(conn, user_id, body):
+    """応募中・担当の任務と時間が重なる非番の日時は、登録も変更もできない（設定にかかわらず）。
+    応募したあとに非番を入れると、当選しても担当できなくなるため。先に応募を取り消してもらう"""
+    task = conn.execute(
+        text("SELECT a.status, t.name, s.start_dt, s.end_dt FROM assignment a "
+             "JOIN task_set s ON s.id = a.task_set_id JOIN task_type t ON t.id = s.task_type_id "
+             "WHERE a.user_id = :user_id AND a.withdrawn_dt IS NULL AND a.status IN ('Applied', 'Selected') "
+             "AND s.start_dt < :end_dt AND s.end_dt > :start_dt "
+             "ORDER BY s.start_dt, a.id LIMIT 1"),
+        {"user_id": user_id, "start_dt": body.start_dt, "end_dt": body.end_dt},
+    ).first()
+    if task is not None:
+        if task.status == "Selected":
+            what, hint = "担当の任務", ""
+        else:
+            what, hint = "応募している任務", "登録するには、先に応募を取り消してください"
+        raise HTTPException(
+            status_code=409,
+            detail=f"{what}（{task.name} {format_range(task.start_dt, task.end_dt)}）と非番の日時が重なっています。{hint}",
+        )
+
+
 def lock_user(conn, user_id):
     """同じユーザーの日程の登録・変更・削除を 1 件ずつ処理させる。同時に送られた 2 件が、
     どちらも重なりの確認を通って保存されてしまわないようにする。
@@ -111,6 +133,7 @@ def add_unavailable(body: UnavailableCreate, session: str | None = Cookie(defaul
     with engine.begin() as conn:
         lock_user(conn, user.id)
         check_unavailable_rules(conn, user.id, body)
+        check_no_application_overlap(conn, user.id, body)
         row = conn.execute(
             text("INSERT INTO unavailable (user_id, start_dt, end_dt, details) "
                  "VALUES (:user_id, :start_dt, :end_dt, :details) "
@@ -136,6 +159,7 @@ def update_unavailable(
         if editing is None:
             raise HTTPException(status_code=404, detail="日程が見つかりません")
         check_unavailable_rules(conn, user.id, body, editing)
+        check_no_application_overlap(conn, user.id, body)
         row = conn.execute(
             text("UPDATE unavailable SET start_dt = :start_dt, end_dt = :end_dt, details = :details "
                  "WHERE id = :id "

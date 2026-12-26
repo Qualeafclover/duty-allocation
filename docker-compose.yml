@@ -26,13 +26,15 @@ services:
       dockerfile: backend/Dockerfile
     environment:
       DATABASE_URL: postgresql+psycopg://duty:password@db:5432/duty
-      # 起動時にサンプルユーザー（alice、bob、carol）を作成する。開発用
-      SEED_SAMPLE_USERS: "true"
       # 起動時にターミナルへ表示する URL（下の ports のホスト側ポートと合わせる）
       APP_URL: http://127.0.0.1:8000
+      # デモモードのとき、起動時にターミナルへ表示する、データベースを見るツールの URL（dbviewer の ports と合わせる）
+      DB_VIEWER_URL: http://127.0.0.1:8081
       # Poll for file changes so --reload also works when the repo is on the
       # Windows drive (/mnt/c), where file change events don't reach Docker
       WATCHFILES_FORCE_POLLING: "true"
+      # デモモード（サンプルのユーザーと任務の種類、デモ用の時計）。`make up DEMO=1` のときだけ true になる
+      DEMO_MODE: ${DEMO_MODE:-false}
     ports:
       - "8000:8000"
     depends_on:
@@ -41,6 +43,19 @@ services:
     volumes:
       - ./backend:/code/backend
       - ./frontend:/code/frontend
+
+  # データベースをブラウザーで見るためのツール（pgweb）: http://127.0.0.1:8081
+  # デモモード（`make up DEMO=1`）のときだけ起動する（profiles）。読み取り専用なので、ここからはデータを変えられない
+  dbviewer:
+    image: sosedoff/pgweb:0.17.0
+    profiles: ["demo"]
+    command: ["--url=postgres://duty:password@db:5432/duty?sslmode=disable", "--readonly", "--lock-session"]
+    # このパソコンからのみ開ける
+    ports:
+      - "127.0.0.1:8081:8081"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   pgdata:

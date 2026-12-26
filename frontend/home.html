@@ -19,6 +19,7 @@
             <div class="nav-label">メニュー</div>
             <a class="nav-item active" href="#home" data-page="home"><span class="nav-icon">⌂</span>マイページ</a>
             <a class="nav-item" href="#calendar" data-page="calendar"><span class="nav-icon">▦</span>非番日時登録</a>
+            <a class="nav-item" href="#apply" data-page="apply"><span class="nav-icon">✓</span>任務の応募</a>
             <a class="nav-item" href="#timeline" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</a>
             <a class="nav-item" href="#account" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</a>
 
@@ -129,6 +130,31 @@
 
             </section>
 
+            <section class="page" id="page-apply">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">APPLY FOR TASKS</p>
+                        <h1>任務の応募</h1>
+                        <p class="subheading">抽選の受付中に、担当したい任務へ応募できます。抽選のたびに応募し直します。</p>
+                    </div>
+                </div>
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>受付中の抽選</h2><p id="application-rules"></p></div></div>
+                    <div id="task-applications"></div>
+                </div>
+                <div class="content-card user-tools">
+                    <div class="table-toolbar">
+                        <div><h2>自分の応募と担当</h2><p>応募した任務の抽選の結果と、担当が決まった任務を確認できます。「結果待ち」は、抽選の受付が終わり、結果が出るのを待っている応募です。</p></div>
+                        <label class="toggle"><input type="checkbox" id="show-finished-applications"> 終わった任務も表示</label>
+                    </div>
+                    <div id="my-applications"></div>
+                </div>
+                <div class="content-card user-tools">
+                    <div class="table-toolbar"><div><h2>これからの抽選・期間</h2><p>まだ応募できません。抽選の受付が始まると、上の「受付中の抽選」に表示されます。</p></div></div>
+                    <div id="upcoming-applications"></div>
+                </div>
+            </section>
+
             <section class="page" id="page-timeline">
                 <div class="page-heading">
                     <div>
@@ -166,14 +192,17 @@
     </div>
 
     <script src="/dates.js"></script>
+    <script src="/demo_clock.js"></script>
     <script src="/timeline.js"></script>
+    <script src="/applications.js"></script>
     <script>
         // 日時の関数（parseDateTime、formatDateTime、nowInJapan など）は /dates.js にある
 
         let unavailableEntries = [];
         // 管理者の「詳細設定」のルール。読み込めなかったときは、厳しいほう（どちらも拒否）として表示する
-        let settings = { reject_past_unavailable: true, reject_overlapping_unavailable: true };
-        let calendarMonth = new Date(nowInJapan().getUTCFullYear(), nowInJapan().getUTCMonth(), 1);
+        let settings = { reject_past_unavailable: true, reject_overlapping_unavailable: true, reject_overlapping_application: true };
+        // 非番日時登録のカレンダーで表示している月。load() で、今の月（アプリの時刻）にする
+        let calendarMonth;
 
         function memberRow(user, me) {
             const item = document.createElement("li");
@@ -203,6 +232,9 @@
         }
 
         async function load() {
+            // デモ用の時計を使っていれば、その時刻（nowInJapan()）が分かってから表示する
+            await demoClockReady;
+            calendarMonth = new Date(nowInJapan().getUTCFullYear(), nowInJapan().getUTCMonth(), 1);
             const response = await fetch("/api/me");
             if (!response.ok) {
                 // 未ログイン、またはセッションの期限切れ
@@ -235,6 +267,13 @@
             showUnavailableRules();
             await loadUnavailable();
             unavailableTimeline = createUnavailableTimeline(document.getElementById("unavailable-timeline"), { meId: me.id });
+            showApplicationRules();
+            taskApplications = createTaskApplications(document.getElementById("task-applications"),
+                {
+                    mine: document.getElementById("my-applications"),
+                    showFinished: document.getElementById("show-finished-applications"),
+                    upcoming: document.getElementById("upcoming-applications"),
+                });
 
             document.getElementById("content").hidden = false;
         }
@@ -258,8 +297,9 @@
         }
 
         // サイドバーのメニューと、上部のパンくずに出す名前
-        const PAGES = { home: "マイページ", calendar: "非番日時登録", timeline: "非番タイムライン", account: "アカウント設定" };
+        const PAGES = { home: "マイページ", calendar: "非番日時登録", apply: "任務の応募", timeline: "非番タイムライン", account: "アカウント設定" };
         let unavailableTimeline = null;  // ログインを確認してから作る
+        let taskApplications = null;
 
         function showPage(pageName) {
             document.querySelectorAll(".page").forEach((page) => {
@@ -272,6 +312,8 @@
             document.getElementById("sidebar").classList.remove("open");
             // 開くたびに読み込み直して、ほかのメンバーが登録した最新の日程を見せる
             if (pageName === "timeline") unavailableTimeline?.refresh();
+            // 非番の日時を変えると応募できる任務も変わるので、開くたびに読み込み直す
+            if (pageName === "apply") taskApplications?.open();
         }
 
         document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
@@ -288,7 +330,17 @@
             if (settings.reject_overlapping_unavailable) rules.push("登録済みの日程と重なる期間");
             const text = rules.length ? [`${rules.join("や、")}は登録できません。`] : [];
             if (settings.reject_past_unavailable) text.push("すでに始まっている日程は、変更も削除もできません。");
+            // 応募中・担当の任務と重なる日時は、設定にかかわらず登録できない（ほかのルールがないときは「も」を付けない）
+            text.push(`応募中・担当の任務と重なる日時${text.length ? "も" : "は"}登録できません。`);
             document.getElementById("unavailable-rules").textContent = text.join("");
+        }
+
+        // 応募できない任務の説明を、管理者の設定に合わせて出す
+        function showApplicationRules() {
+            const overlap = settings.reject_overlapping_application === false
+                ? "担当の任務" : "応募中・担当の任務";
+            document.getElementById("application-rules").textContent =
+                `自分の非番の日時や、${overlap}と時間が重なる任務には応募できません。応募の取り消しは、抽選の受付中だけできます。`;
         }
 
         async function loadUnavailable() {

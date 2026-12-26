@@ -88,6 +88,22 @@ def db():
         yield conn
 
 
+@pytest.fixture(scope="session", autouse=True)
+def demo_mode():
+    """テストは、デモモード（`make up DEMO=1`）で作るサンプルユーザー（alice、admin など）を使う。
+    いなければ、すべてのテストが失敗する前に、理由を出して止める。
+    また、テストは実際の時刻（パソコンの時計や LOCALTIMESTAMP）で日時を決めるので、
+    デモ用の時計で時間をずらしていたら、始める前に実際の時刻に戻す"""
+    with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
+        if conn.execute("SELECT 1 FROM users WHERE login_id = 'alice'").fetchone() is None:
+            pytest.exit(
+                "サンプルユーザー（alice など）がいません。E2E テストの前に、別のターミナルで "
+                "`make up DEMO=1` を実行してください（`make up` だけでは、サンプルユーザーは作られません）",
+                returncode=1,
+            )
+        conn.execute("UPDATE demo_clock SET offset_interval = '0'")
+
+
 E2E_PASSWORD = "e2e-password"
 
 
@@ -96,17 +112,19 @@ def rules(db):
     """非番日時登録のルール（管理者の「詳細設定」）をテスト用に変える。設定はシステム全体で 1 つなので、
     最初はどちらもオンにして、終わったら（失敗しても）テストの前の値に戻す"""
     before = db.execute(
-        "SELECT reject_past_unavailable, reject_overlapping_unavailable FROM app_settings"
+        "SELECT reject_past_unavailable, reject_overlapping_unavailable, reject_overlapping_application FROM app_settings"
     ).fetchone()
 
-    def set_rules(past=True, overlap=True):
+    def set_rules(past=True, overlap=True, application=True):
         db.execute(
-            "UPDATE app_settings SET reject_past_unavailable = %s, reject_overlapping_unavailable = %s",
-            (past, overlap),
+            "UPDATE app_settings SET reject_past_unavailable = %s, reject_overlapping_unavailable = %s, "
+            "reject_overlapping_application = %s",
+            (past, overlap, application),
         )
     set_rules()
     yield set_rules
-    set_rules(before["reject_past_unavailable"], before["reject_overlapping_unavailable"])
+    set_rules(before["reject_past_unavailable"], before["reject_overlapping_unavailable"],
+              before["reject_overlapping_application"])
 
 
 @pytest.fixture

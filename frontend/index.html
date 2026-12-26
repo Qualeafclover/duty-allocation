@@ -43,8 +43,15 @@
 
             <button type="submit" id="login-button" class="primary-btn block-btn">ログイン</button>
         </form>
+
+        <!-- デモモード（`make up DEMO=1`）のときだけ表示する（demo_clock.js） -->
+        <a href="/time.html" id="demo-clock-button" class="secondary-btn block-btn demo-clock-link" data-demo-link hidden>デモ用の時計</a>
+        <a id="db-viewer-button" class="secondary-btn block-btn demo-clock-link" data-demo-link data-db-viewer-link
+           target="_blank" rel="noopener" hidden>データベースを見る（読み取り専用）</a>
     </main>
 
+    <script src="/dates.js"></script>
+    <script src="/demo_clock.js"></script>
     <script>
         const destination = (me) => me.role === "user" ? "/home.html" : "/admin.html";
 
