@@ -1,9 +1,11 @@
 """管理者画面の「期間の管理」のテスト。期間は削除できないので、実行のたびに新しい名前で作る
 （テストのデータは残ってよい）"""
+import re
 from datetime import datetime, timedelta
 
+from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
-from selenium.webdriver.support.ui import Select
+from selenium.webdriver.support.ui import Select, WebDriverWait
 
 from test_access import api, log_in_as_new_user
 from test_admin import open_admin, show_page, unique, wait_for_db, wait_for_row
@@ -236,7 +238,7 @@ def insert_period_with_schedule(db, make_task):
             ("0" * 64, start + timedelta(days=end, seconds=30))).fetchone()["id"]
         db.execute("INSERT INTO raffle (period_id, start_dt, end_dt, rand_source_id) VALUES (%s, %s, %s, %s)",
                    (period, start + timedelta(days=begin), start + timedelta(days=end), source))
-    # 8 日目: first 3 人と second 1 人。9 日目 22:00〜10 日目 2:00: first 2 人（両方の日に数える）
+    # 8 日目: first 9:00〜10:00 に 3 人と、second 13:00〜15:00 に 1 人。9 日目 22:00〜10 日目 2:00: first 2 人
     for task, day, hours, length, need in [(first, 8, 9, 1, 3), (second, 8, 13, 2, 1), (first, 9, 22, 4, 2)]:
         begin = start + timedelta(days=day, hours=hours)
         db.execute("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
@@ -250,44 +252,120 @@ def open_detail(driver, wait, name):
     wait.until(lambda d: d.find_element(By.ID, "periodDetailTitle").text == name)
 
 
+def wait_for_availability(driver):
+    """対応できる人数（点線）は、棒のあとに読み込むので、読み込むまで待つ"""
+    WebDriverWait(driver, 10).until(lambda d: d.find_elements(
+        By.CSS_SELECTOR, '#periodSchedule .schedule-histogram[data-availability="loaded"]'))
+
+
+def available_in(bar):
+    """棒の説明（aria-label）の「対応できる人: N 人」の N"""
+    return int(re.search(r"対応できる人: (\d+) 人", bar.get_attribute("aria-label")).group(1))
+
+
 def test_schedule_shows_period_raffles_and_tasks(driver, db, make_task):
     name, start, first, second = insert_period_with_schedule(db, make_task)
     wait = open_admin(driver)
     open_detail(driver, wait, name)
     rows = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-row")
-    assert [row.get_attribute("data-kind") for row in rows] == ["period", "raffle", "raffle", "task", "task", "task"]
+    # 同じ期間の抽選は重ならないので、1 行にまとめる
+    assert [row.get_attribute("data-kind") for row in rows] == ["period", "raffle", "task", "task", "task"]
     names = [row.find_element(By.CLASS_NAME, "timeline-name").text for row in rows]
-    assert names[:3] == ["申し込み期間", "抽選 1", "抽選 2"]
-    assert names[3] == f"{first['name']}（3 人）"
+    assert names[:2] == ["申し込み期間", "抽選"]
+    assert names[2] == f"{first['name']}（3 人）"
     # 列は、期間の開始日から最後の任務の日まで（10 日目の 2:00 に終わる任務があるので 11 日分）
     assert len(driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .timeline-day")) == 11
-    # 抽選 1 の棒は、全体（11 日）のうち、最初の 3 日分
-    bar = rows[1].find_element(By.CLASS_NAME, "schedule-bar")
-    assert bar.get_attribute("aria-label").startswith(f"抽選 1: {start:%Y/%m/%d} 00:00")
-    style = driver.execute_script("return [arguments[0].style.left, arguments[0].style.width]", bar)
-    assert style[0] == "0%"
-    assert abs(float(style[1].rstrip("%")) - 3 / 11 * 100) < 0.01
+    # 抽選の行に 2 本。抽選 1 は全体（11 日）のうち最初の 3 日分、抽選 2 はその次の 3 日分
+    bars = rows[1].find_elements(By.CLASS_NAME, "schedule-bar")
+    assert [bar.text for bar in bars] == ["抽選 1", "抽選 2"]
+    assert bars[0].get_attribute("aria-label").startswith(f"抽選 1 の受付: {start:%Y/%m/%d} 00:00")
+    for bar, begin in zip(bars, [0, 3]):
+        left, width = driver.execute_script("return [arguments[0].style.left, arguments[0].style.width]", bar)
+        assert abs(float(left.rstrip("%")) - begin / 11 * 100) < 0.01
+        assert abs(float(width.rstrip("%")) - 3 / 11 * 100) < 0.01
 
 
-def test_histogram_counts_people_needed_each_day(driver, db, make_task):
+def test_histogram_shows_people_needed_at_the_same_time(driver, db, make_task):
     name, start, first, second = insert_period_with_schedule(db, make_task)
+    period = db.execute("SELECT id FROM period WHERE name = %s", (name,)).fetchone()["id"]
+    # 8 日目に 2 件足す: first の 9:00〜10:00（3 人）と重なる 9:30〜11:00（1 人）と、
+    # second の 13:00〜15:00 のすぐ後の 15:00〜16:00（1 人。端が接するだけなので足さない）
+    day8 = start + timedelta(days=8)
+    for task, begin, end in [(second, day8.replace(hour=9, minute=30), day8.replace(hour=11)),
+                             (first, day8.replace(hour=15), day8.replace(hour=16))]:
+        db.execute("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+                   "VALUES (%s, %s, 1, %s, %s)", (task["id"], period, begin, end))
     wait = open_admin(driver)
     open_detail(driver, wait, name)
+    wait_for_availability(driver)
     bars = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")
-    totals = [int(bar.get_attribute("data-total")) for bar in bars]
-    # 8 日目は 3 + 1 = 4 人、日をまたぐ任務は 9 日目と 10 日目の両方に 2 人
-    assert totals == [4, 2, 2]
-    day8 = start + timedelta(days=8)
-    assert bars[0].get_attribute("aria-label").startswith(f"{day8.month}/{day8.day}（")
-    assert f"{first['name']} 3 人" in bars[0].get_attribute("aria-label")
-    # 一番多い日の数だけ、棒の上に書く
+    labels = [bar.get_attribute("aria-label") for bar in bars]
+    # 9:00〜9:30 は 3 人、重なる 9:30〜10:00 は 3 + 1 = 4 人、10:00〜11:00 は 1 人。
+    # 13:00〜15:00 と 15:00〜16:00 は 1 人ずつ。日をまたぐ任務は 22:00〜2:00 の 1 本
+    assert [int(bar.get_attribute("data-total")) for bar in bars] == [3, 4, 1, 1, 1, 2]
+    assert labels[1].startswith(f"{day8:%Y/%m/%d} 09:30 〜 {day8:%Y/%m/%d} 10:00: 4 人")
+    assert f"{first['name']} 3 人" in labels[1] and f"{second['name']} 1 人" in labels[1]
+    day9, day10 = start + timedelta(days=9), start + timedelta(days=10)
+    assert labels[5].startswith(f"{day9:%Y/%m/%d} 22:00 〜 {day10:%Y/%m/%d} 02:00: 2 人")
+    # 棒は、上のスケジュールと同じ時間の軸に置く（全体は 11 日。日をまたぐ任務は 9 日目の 22:00 から 4 時間）
+    left, width = driver.execute_script("return [arguments[0].style.left, arguments[0].style.width]", bars[5])
+    assert abs(float(left.rstrip("%")) - (9 * 24 + 22) / (11 * 24) * 100) < 0.01
+    assert abs(float(width.rstrip("%")) - 4 / (11 * 24) * 100) < 0.01
+    # 一番多い区間の数だけ、棒の上に書く
     assert [value.text for value in driver.find_elements(By.CSS_SELECTOR, ".schedule-histogram-value")] == ["4"]
+    assert "一番多いとき: 4 人" in driver.find_element(By.CLASS_NAME, "schedule-histogram-name").text
+    # カーソルを合わせると、その区間の説明が出る
+    ActionChains(driver).move_to_element(bars[1]).perform()
+    tip = driver.find_element(By.CLASS_NAME, "schedule-histogram-tip")
+    WebDriverWait(driver, 5).until(lambda d: tip.is_displayed())
+    assert tip.text == labels[1]
     # 表でも見られる
     driver.find_element(By.CSS_SELECTOR, ".schedule-table summary").click()
     cells = [row.find_elements(By.TAG_NAME, "td")[1].text
              for row in driver.find_elements(By.CSS_SELECTOR, "#scheduleTableBody tr")]
-    assert cells == ["4 人", "2 人", "2 人"]
+    assert cells == ["3 人", "4 人", "1 人", "1 人", "1 人", "2 人"]
 
+
+
+def test_availability_line_leaves_out_members_who_are_unavailable(driver, db, make_task, make_user):
+    """点線は、有効な一般ユーザーのうち、その時間に非番ではない人の数。非番が重なっている人も 1 人と数える"""
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    users = [db.execute("SELECT id FROM users WHERE login_id = %s", (make_user(),)).fetchone()["id"] for _ in range(2)]
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    wait_for_availability(driver)
+    first_bar = lambda d: d.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")[0]  # noqa: E731
+    before = available_in(first_bar(driver))  # 8 日目の 9:00〜10:00（ほかのテストの非番もあるので、前後で比べる）
+    assert driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-availability")
+
+    # 作った 2 人が、8 日目の 8:00〜12:00 に非番。1 人目は、重なる 9:00〜11:00 にも非番
+    day8 = start + timedelta(days=8)
+    for user, begin, end in [(users[0], 8, 12), (users[1], 8, 12), (users[0], 9, 11)]:
+        db.execute("INSERT INTO unavailable (user_id, start_dt, end_dt) VALUES (%s, %s, %s)",
+                   (user, day8.replace(hour=begin), day8.replace(hour=end)))
+    driver.refresh()
+    open_detail(driver, wait, name)
+    wait_for_availability(driver)
+    assert available_in(first_bar(driver)) == before - 2
+    # 点線の高さの人数（data-available）にも出る
+    lines = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-availability")
+    assert str(before - 2) in [line.get_attribute("data-available") for line in lines]
+
+
+def test_shortage_is_shown_in_red(driver, db, make_task):
+    """必要な人数が、対応できる人数より多い区間は、赤い棒にして知らせる"""
+    name, start, first, second = insert_period_with_schedule(db, make_task)
+    # 8 日目の first の任務（9:00〜10:00）を、ユーザーの数より多い人数にする
+    db.execute("UPDATE task_set SET manpower_need = 100000 WHERE id = (SELECT s.id FROM task_set s "
+               "JOIN period p ON p.id = s.period_id WHERE p.name = %s ORDER BY s.start_dt LIMIT 1)", (name,))
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    wait_for_availability(driver)
+    bars = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")
+    assert ["short" in bar.get_attribute("class") for bar in bars] == [True, False, False]
+    assert "（足りません）" in bars[0].get_attribute("aria-label")
+    assert "対応できる人が足りない時間があります（赤い棒。1 か所）" in driver.find_element(
+        By.CLASS_NAME, "schedule-histogram-name").text
 
 def test_histogram_without_tasks_says_so(driver, db):
     wait = open_admin(driver)
@@ -317,9 +395,9 @@ def test_admin_deletes_a_task_before_the_period_starts(driver, db, make_task):
     driver.switch_to.alert.accept()
     wait.until(lambda d: task_set_ids(db, name) == [before[0], before[2]])
     wait.until(lambda d: second["name"] not in d.find_element(By.ID, "taskSetTableBody").text)
-    # スケジュールとヒストグラムも変わる（8 日目は 3 + 1 = 4 人から 3 人に）
+    # スケジュールとグラフも変わる（8 日目の 13:00〜15:00 の 1 人がなくなる）
     wait.until(lambda d: [int(bar.get_attribute("data-total")) for bar in
-                          d.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")] == [3, 2, 2])
+                          d.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-histogram-bar")] == [3, 2])
     row = wait_for_row(driver, wait, "periodTableBody", name)
     assert "2 件" in row.text
 
