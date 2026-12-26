@@ -391,6 +391,9 @@
         }
         const resize = new ResizeObserver(fitBarTexts);
         resize.observe(grid);
+        // 文字の幅は、フォント（Noto Sans JP）を読み込み終わると変わる。日本語のフォントは、使う文字の分だけ
+        // あとから読み込まれることがあるので、読み込みが終わるたびに確かめ直す
+        document.fonts.addEventListener("loadingdone", fitBarTexts);
         // 開いている間も、今の時刻の線を動かす。別の期間を表示したら（この表が画面から外れたら）止める
         const timer = setInterval(() => {
             if (grid.isConnected) {
@@ -399,6 +402,7 @@
             }
             clearInterval(timer);
             resize.disconnect();
+            document.fonts.removeEventListener("loadingdone", fitBarTexts);
         }, NOW_INTERVAL);
     };
 })();
