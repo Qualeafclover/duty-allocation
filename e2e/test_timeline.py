@@ -9,7 +9,7 @@ from selenium.webdriver.support.ui import WebDriverWait
 
 from conftest import E2E_PASSWORD
 from test_access import api
-from test_login import log_in
+from test_login import BASE_URL, log_in
 from test_unavailable import insert_entry, now_in_db, user_id
 
 
@@ -140,7 +140,7 @@ def test_admin_and_master_see_the_timeline(driver, db, make_user):
 
 def test_timeline_api_checks(driver, db, make_user):
     assert_status = lambda path, status: api(driver, "GET", path) == status
-    driver.get("http://localhost:8000/")
+    driver.get(BASE_URL)
     # ログインしていなければ見られない
     assert api(driver, "GET", "/api/unavailable/timeline?start=2030-06-03T00:00:00&end=2030-06-10T00:00:00") == 401
 

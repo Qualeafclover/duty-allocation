@@ -78,7 +78,7 @@ def check_range(body):
 
 
 def has_started(conn, start_dt):
-    return start_dt <= conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
+    return start_dt <= conn.execute(text("SELECT app_now()")).scalar()
 
 
 def check_period_not_started(conn, period, what):

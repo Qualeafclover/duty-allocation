@@ -19,11 +19,21 @@ function formatDateTime(date) {
     });
 }
 
-// 今の日本時間。ここだけはタイムゾーンが必要（パソコンの時計は UTC の時刻を持っているため）
-function nowInJapan() {
+// デモ用の時計（`make up DEMO=1`）で、アプリの時刻がパソコンの時計からずれている時間（ミリ秒）。
+// demo_clock.js がサーバーに聞いて入れる。ふだんは 0
+let demoClockOffset = 0;
+
+// パソコンの時計の、今の日本時間。ここだけはタイムゾーンが必要（パソコンの時計は UTC の時刻を持っているため）
+function realNowInJapan() {
     // sv-SE（スウェーデン語）の書式は "2026-12-01 21:00:00" になるので、そのまま読める
     const text = new Date().toLocaleString("sv-SE", { timeZone: "Asia/Tokyo" });
     return parseDateTime(text.replace(" ", "T"));
+}
+
+// アプリの今の日時（日本時間）。デモ用の時計を使っていれば、その時刻になる。
+// ページを開いた直後は、demo_clock.js の demoClockReady を待ってから使う
+function nowInJapan() {
+    return new Date(realNowInJapan().getTime() + demoClockOffset);
 }
 
 // 終了時刻の 23:59 は「その日の終わりまで」とみなし、翌日 0:00 として保存する。
