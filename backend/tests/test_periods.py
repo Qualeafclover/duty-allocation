@@ -8,7 +8,7 @@ from sqlalchemy import text
 
 from app.routers.periods import (
     DRAND_CHAIN, PeriodCreate, RaffleCreate, TaskSetCreate, create_period, create_raffle, create_task_set, delete_task_set,
-    drand_round_dt, first_drand_round_after, list_periods,
+    drand_round_dt, first_drand_round_after, list_periods, period_availability,
 )
 
 
@@ -272,3 +272,51 @@ def test_task_set_with_assignments_is_not_deleted(conn, period, task_type):
     conn.execute(text("INSERT INTO assignment (user_id, task_set_id, status) VALUES (:u, :t, 'Applied')"),
                  {"u": user, "t": task_set_id})
     assert_error(409, "応募や割り当てがある", lambda: delete_task_set(conn, period.id, task_set_id))
+
+
+# --- 対応できる人（スケジュールの点線） ---
+
+def add_user(conn, login_id, role="user", active=True):
+    return conn.execute(
+        text("INSERT INTO users (login_id, name, role, is_active) VALUES (:login_id, :login_id, :role, :active) RETURNING id"),
+        {"login_id": login_id, "role": role, "active": active},
+    ).scalar()
+
+
+def test_availability_covers_the_tasks_and_active_regular_users(conn, period, task_type):
+    assert period_availability(conn, period.id)["start_dt"] is None  # 任務がないとき
+    create_task_set(conn, period.id, task_set(period, task_type, start_hours=0))
+    create_task_set(conn, period.id, task_set(period, task_type, start_hours=5))
+    user, admin = add_user(conn, "unit-avail"), add_user(conn, "unit-avail-admin", role="admin")
+    inactive = add_user(conn, "unit-avail-inactive", active=False)
+    result = period_availability(conn, period.id)
+    # 最初の任務の始まりから、最後の任務の終わりまで
+    assert (result["start_dt"], result["end_dt"]) == (period.end_dt, period.end_dt + timedelta(hours=6))
+    assert user in result["members"] and admin not in result["members"] and inactive not in result["members"]
+    assert_error(404, "期間が見つかりません", lambda: period_availability(conn, 0))
+
+
+def test_availability_lists_unavailable_and_tasks_of_other_periods(conn, period, task_type):
+    """非番の人と、ほかの期間の任務を担当している人は対応できない。この期間の任務の担当は数えない（必要な人数に入っているため）"""
+    mine = create_task_set(conn, period.id, task_set(period, task_type))  # 期間の終わりから 1 時間
+    other = create_period(conn, PeriodCreate(name="unit-別の期間", start_dt=period.start_dt, end_dt=period.end_dt))
+    theirs = create_task_set(conn, other, task_set(period, task_type))  # 同じ時間の、別の期間の任務
+    users = {key: add_user(conn, f"unit-avail-{key}", active=key != "inactive")
+             for key in ["off", "assigned", "done", "here", "withdrawn", "applied", "inactive", "later"]}
+    start, end = period.end_dt, period.end_dt + timedelta(hours=1)
+    for key, begin, finish in [("off", start - timedelta(hours=2), start + timedelta(minutes=30)),
+                               ("inactive", start, end), ("later", end, end + timedelta(hours=1))]:
+        conn.execute(text("INSERT INTO unavailable (user_id, start_dt, end_dt) VALUES (:u, :s, :e)"),
+                     {"u": users[key], "s": begin, "e": finish})
+    for key, task, status, withdrawn in [("assigned", theirs, "Selected", False), ("done", theirs, "Completed", False),
+                                         ("here", mine, "Selected", False), ("withdrawn", theirs, "Withdrawn", True),
+                                         ("applied", theirs, "Applied", False)]:
+        conn.execute(text("INSERT INTO assignment (user_id, task_set_id, status, withdrawn_dt) "
+                          "VALUES (:u, :t, :s, CASE WHEN :w THEN LOCALTIMESTAMP END)"),
+                     {"u": users[key], "t": task, "s": status, "w": withdrawn})
+    keys = {v: k for k, v in users.items()}
+    busy = {(keys[row["user_id"]], row["reason"]) for row in period_availability(conn, period.id)["busy"]
+            if row["user_id"] in keys}
+    # 端がちょうど接するだけの非番（later）と、辞退・応募しただけ・無効の人は入らない
+    assert busy == {("off", "unavailable"), ("assigned", "assigned"), ("done", "assigned")}
+

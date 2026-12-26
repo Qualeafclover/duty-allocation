@@ -175,7 +175,10 @@ function renderPeriodDetail() {
     const cell = (text) => { const td = document.createElement("td"); td.textContent = text; return td; };
     $("raffleTableBody").replaceChildren(...period.raffles.map((raffle) => {
         const row = document.createElement("tr");
-        row.append(cell(formatRange(raffle)), cell(raffle.round_number), cell(formatDateTime(parseDateTime(raffle.avail_dt))));
+        // 画面と API から作った抽選には、必ず drand のラウンドがある。データベースに直接入れた抽選（テストなど）には
+        // ないことがあるので、そのときは「—」にする（ここで止まると、任務の一覧やスケジュールが表示されなくなる）
+        const avail = raffle.avail_dt ? formatDateTime(parseDateTime(raffle.avail_dt)) : "—";
+        row.append(cell(formatRange(raffle)), cell(raffle.round_number ?? "—"), cell(avail));
         return row;
     }));
     $("raffleEmpty").classList.toggle("hidden", period.raffles.length > 0);

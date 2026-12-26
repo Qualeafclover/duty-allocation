@@ -1719,9 +1719,15 @@ tr.selected td {
     grid-template-columns: repeat(var(--days), minmax(0, 1fr));
 }
 
+/* 1 段なら 32px。同じ種類の任務が重なって段が増えたら、段の数に合わせて高くする */
 .schedule .timeline-track {
-    min-height: 32px;
+    min-height: calc(var(--lanes) * 26px + 6px);
     background-size: calc(100% / var(--days)) 100%;
+}
+
+/* 棒に収まらない文字は、schedule.js が hidden にする（.timeline-bar-text の display: block より優先する） */
+.schedule .timeline-bar-text[hidden] {
+    display: none;
 }
 
 .schedule .timeline-name {

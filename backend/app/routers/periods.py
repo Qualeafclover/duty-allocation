@@ -1,5 +1,6 @@
 """期間（period）と、その中の抽選（raffle）・任務（task_set）の一覧と作成。管理者（マスター管理者も）だけが使う。
 任務（task_set）は、期間が始まる前なら削除できる。ほかの変更・削除は作らない。
+スケジュールの点線のために、任務の時間に対応できない人（非番・ほかの期間の任務の担当）も返す。
 期間が始まったあとは、抽選も任務も追加・削除できない（docs/database.md の「期間が始まったら変えない」）"""
 from datetime import datetime, timedelta, timezone
 
@@ -222,6 +223,43 @@ def list_periods(conn):
     return periods
 
 
+# --- 対応できる人（スケジュールの点線） ---
+
+def period_availability(conn, period_id):
+    """期間の任務がある時間（最初の任務の始まり〜最後の任務の終わり）に、任務を担当できない人を返す。
+    画面では「有効な一般ユーザーの数 − その時刻に busy の人の数」を、対応できる人数として点線で描く。
+
+    - members: 有効な一般ユーザーの ID（管理者と、無効にしたユーザーは数えない）
+    - busy: その時間に重なる、有効な一般ユーザーの次の日時（reason で区別する）
+      - unavailable: 非番の日時
+      - assigned: ほかの期間の任務の担当（当選・強制割り当て・完了。辞退したものは除く）
+    この期間の任務の担当は入れない。その人数は、この期間の必要な人数にもう入っているので、引くと二重に数えてしまう"""
+    get_period(conn, period_id)
+    window = conn.execute(
+        text("SELECT min(start_dt) AS start_dt, max(end_dt) AS end_dt FROM task_set WHERE period_id = :period_id"),
+        {"period_id": period_id},
+    ).first()
+    members = [row.id for row in conn.execute(
+        text("SELECT id FROM users WHERE role = 'user' AND is_active ORDER BY id"))]
+    if window.start_dt is None:  # 任務がない
+        return {"start_dt": None, "end_dt": None, "members": members, "busy": []}
+    busy = conn.execute(
+        text("SELECT un.user_id, un.start_dt, un.end_dt, 'unavailable' AS reason "
+             "FROM unavailable un JOIN users u ON u.id = un.user_id "
+             "WHERE u.role = 'user' AND u.is_active AND un.start_dt < :end_dt AND un.end_dt > :start_dt "
+             "UNION ALL "
+             "SELECT a.user_id, s.start_dt, s.end_dt, 'assigned' AS reason "
+             "FROM assignment a JOIN task_set s ON s.id = a.task_set_id JOIN users u ON u.id = a.user_id "
+             "WHERE u.role = 'user' AND u.is_active AND a.status IN ('Selected', 'Completed') "
+             "AND a.withdrawn_dt IS NULL AND s.period_id <> :period_id "
+             "AND s.start_dt < :end_dt AND s.end_dt > :start_dt "
+             "ORDER BY start_dt, user_id"),
+        {"period_id": period_id, "start_dt": window.start_dt, "end_dt": window.end_dt},
+    )
+    return {"start_dt": window.start_dt, "end_dt": window.end_dt, "members": members,
+            "busy": [row._asdict() for row in busy]}
+
+
 # --- API ---
 
 @router.get("/api/periods")
@@ -229,6 +267,13 @@ def get_periods(session: str | None = Cookie(default=None)):
     require_admin(session)
     with engine.connect() as conn:
         return list_periods(conn)
+
+
+@router.get("/api/periods/{period_id}/availability")
+def get_period_availability(period_id: int, session: str | None = Cookie(default=None)):
+    require_admin(session)
+    with engine.connect() as conn:
+        return period_availability(conn, period_id)
 
 
 @router.post("/api/periods", status_code=201)

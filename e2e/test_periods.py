@@ -265,14 +265,18 @@ def available_in(bar):
 
 def test_schedule_shows_period_raffles_and_tasks(driver, db, make_task):
     name, start, first, second = insert_period_with_schedule(db, make_task)
+    # first の 8 日目 9:00〜10:00 と重なる、同じ種類の任務を足す（行の中で 2 段目に置く）
+    period = db.execute("SELECT id FROM period WHERE name = %s", (name,)).fetchone()["id"]
+    day8 = start + timedelta(days=8)
+    db.execute("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) VALUES (%s, %s, 1, %s, %s)",
+               (first["id"], period, day8.replace(hour=9, minute=30), day8.replace(hour=10, minute=30)))
     wait = open_admin(driver)
     open_detail(driver, wait, name)
     rows = driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-row")
-    # 同じ期間の抽選は重ならないので、1 行にまとめる
-    assert [row.get_attribute("data-kind") for row in rows] == ["period", "raffle", "task", "task", "task"]
+    # 同じ期間の抽選は重ならないので 1 行。任務は種類ごとに 1 行（最初の任務が早い種類から）
+    assert [row.get_attribute("data-kind") for row in rows] == ["period", "raffle", "task", "task"]
     names = [row.find_element(By.CLASS_NAME, "timeline-name").text for row in rows]
-    assert names[:2] == ["申し込み期間", "抽選"]
-    assert names[2] == f"{first['name']}（3 人）"
+    assert names == ["申し込み期間", "抽選", first["name"], second["name"]]
     # 列は、期間の開始日から最後の任務の日まで（10 日目の 2:00 に終わる任務があるので 11 日分）
     assert len(driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .timeline-day")) == 11
     # 抽選の行に 2 本。抽選 1 は全体（11 日）のうち最初の 3 日分、抽選 2 はその次の 3 日分
@@ -283,6 +287,38 @@ def test_schedule_shows_period_raffles_and_tasks(driver, db, make_task):
         left, width = driver.execute_script("return [arguments[0].style.left, arguments[0].style.width]", bar)
         assert abs(float(left.rstrip("%")) - begin / 11 * 100) < 0.01
         assert abs(float(width.rstrip("%")) - 3 / 11 * 100) < 0.01
+    # first の行には 3 本。重なる任務だけ 2 段目で、行も 2 段分の高さになる
+    tasks = rows[2].find_elements(By.CLASS_NAME, "schedule-bar")
+    assert [bar.get_attribute("aria-label").split(":")[0] for bar in tasks] == [
+        f"{first['name']}（3 人）", f"{first['name']}（1 人）", f"{first['name']}（2 人）"]
+    assert [driver.execute_script("return arguments[0].style.getPropertyValue('--lane')", bar) for bar in tasks] == [
+        "0", "1", "0"]
+    track = rows[2].find_element(By.CLASS_NAME, "timeline-track")
+    assert driver.execute_script("return arguments[0].style.getPropertyValue('--lanes')", track) == "2"
+    # 1 時間の任務の棒は細いので、中の文字（「3 人」）は出さない。説明（カーソルを合わせたとき）には出る
+    assert tasks[0].text == ""
+    assert driver.execute_script("return arguments[0].querySelector('.timeline-bar-text').hidden", tasks[0])
+    # 今の時刻（期間より前）は表示している範囲の外なので、赤い線は出さない
+    assert not [line for line in driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .timeline-now")
+                if line.is_displayed()]
+
+
+def test_raffle_without_drand_round_still_shows_the_detail(driver, db, make_task):
+    """データベースに直接入れた抽選（テストなど）には drand のラウンドがないことがある。
+    そのときも、抽選の一覧は「—」にして、任務の一覧とスケジュールを表示する（前は、ここで止まって何も出なかった）"""
+    task, name, now = make_task(), unique("E2E 期間"), now_in_db(db)
+    period = db.execute("INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING *",
+                        (name, now + timedelta(days=10), now + timedelta(days=17))).fetchone()
+    db.execute("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (%s, %s, %s)",
+               (period["id"], period["start_dt"], period["end_dt"]))
+    db.execute("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) VALUES (%s, %s, 1, %s, %s)",
+               (task["id"], period["id"], period["end_dt"], period["end_dt"] + timedelta(hours=1)))
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    assert "—" in driver.find_element(By.ID, "raffleTableBody").text
+    wait_for_row(driver, wait, "taskSetTableBody", task["name"])
+    assert [row.get_attribute("data-kind") for row in
+            driver.find_elements(By.CSS_SELECTOR, "#periodSchedule .schedule-row")] == ["period", "raffle", "task"]
 
 
 def test_histogram_shows_people_needed_at_the_same_time(driver, db, make_task):

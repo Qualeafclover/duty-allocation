@@ -1,6 +1,7 @@
 // 期間のスケジュール（管理者画面の「期間の管理」→「詳細」）。
 // 申し込み期間・抽選の受付期間・任務の日時を、1 日ずつの列に横棒で並べ、その下に
-// 「同時に必要な人数」のグラフ（階段の形）と「対応できる人数」（非番ではない人。点線）を、同じ時間の軸にそろえて表示する。
+// 「同時に必要な人数」のグラフ（階段の形）と「対応できる人数」（点線）を、同じ時間の軸にそろえて表示する。
+// 任務は種類ごとに 1 行（重なる任務は段を分ける）。今の時刻の赤い線は、開いている間も動く。
 //
 // 日時の扱いは timeline.js と同じ（タイムゾーンなしの日本時間を「UTC の Date」として読む）。
 // /dates.js を先に読み込む
@@ -41,20 +42,23 @@
         return segments;
     }
 
-    // 対応できる人数（有効な一般ユーザーのうち、非番ではない人）が変わるところで区切った、from〜to の区間
-    // （{ from, to, available }）。timeline は /api/unavailable/timeline の結果。
-    // 非番の日時どうしが重なっている人も、1 人と数える。ほかの任務の担当は数えない（非番の日時だけを見る）
-    function availability(timeline, from, to) {
-        const members = new Set(timeline.members.map((member) => member.id));
+    // 対応できる人数（有効な一般ユーザーのうち、その時刻に busy ではない人）が変わるところで区切った区間
+    // （{ from, to, available }）。data は /api/periods/{id}/availability の結果で、busy は非番の日時と、
+    // ほかの期間の任務の担当（この期間の任務の担当は、必要な人数に入っているので含まない）。
+    // busy の日時どうしが重なっている人も、1 人と数える
+    function availability(data) {
+        const from = parseDateTime(data.start_dt);
+        const to = parseDateTime(data.end_dt);
+        const members = new Set(data.members);
         const changes = [{ time: from, delta: 0 }, { time: to, delta: 0 }];
-        for (const entry of timeline.entries) {
+        for (const entry of data.busy) {
             if (!members.has(entry.user_id)) continue;
             const start = new Date(Math.max(parseDateTime(entry.start_dt), from));
             const end = new Date(Math.min(parseDateTime(entry.end_dt), to));
             if (start < end) changes.push({ time: start, user: entry.user_id, delta: 1 }, { time: end, user: entry.user_id, delta: -1 });
         }
         changes.sort((a, b) => a.time - b.time);
-        const busy = new Map();  // 非番の人 → その時刻に重なっている非番の日時の数
+        const busy = new Map();  // 対応できない人 → その時刻に重なっている busy の日時の数
         const segments = [];
         changes.forEach((change, i) => {
             if (change.delta) {
@@ -72,22 +76,13 @@
         return segments;
     }
 
-    // from〜to の非番のタイムライン。API は一度に 31 日分までなので、分けて読み込む
-    const TIMELINE_LIMIT = 31 * DAY;
-    async function loadTimeline(from, to) {
-        const members = new Map();
-        const entries = new Map();  // 分けた境目にかかる非番の日時は、両方に入っているので ID でまとめる
-        for (let start = from; start < to; start = new Date(start.getTime() + TIMELINE_LIMIT)) {
-            const end = new Date(Math.min(start.getTime() + TIMELINE_LIMIT, to));
-            const params = new URLSearchParams({ start: toDateTimeValue(start), end: toDateTimeValue(end) });
-            const response = await fetch(`/api/unavailable/timeline?${params}`);
-            if (!response.ok) throw new Error(`非番のタイムラインを読み込めませんでした（${response.status}）`);
-            const body = await response.json();
-            for (const member of body.members) members.set(member.id, member);
-            for (const entry of body.entries) entries.set(entry.id, entry);
-        }
-        return { members: [...members.values()], entries: [...entries.values()] };
+    async function loadAvailability(periodId) {
+        const response = await fetch(`/api/periods/${periodId}/availability`);
+        if (!response.ok) throw new Error(`対応できる人数を読み込めませんでした（${response.status}）`);
+        return response.json();
     }
+
+    const NOW_INTERVAL = 30 * 1000;  // 今の時刻の赤い線を動かす間隔（デモ用の時計を合わせ直す間隔と同じ）
 
     // 区間 → "2026/12/08 09:00 〜 2026/12/08 10:00"（0:00 で終わる区間は、ほかと同じく前の日の 23:59 と出す）
     const formatSegment = (segment) => formatRange({ start_dt: toDateTimeValue(segment.from), end_dt: toDateTimeValue(segment.to) });
@@ -95,7 +90,6 @@
 
     // root の中に、period（start_dt、end_dt、raffles、task_sets を持つ）のスケジュールを作る
     window.renderPeriodSchedule = (root, period) => {
-        const now = nowInJapan();
         const shownEnds = [period, ...period.task_sets].map((item) => endForDisplay(item));
         // 期間の開始日から、期間の終わりと最後の任務の終わりの、遅いほうの日まで
         const axisStart = startOfDay(parseDateTime(period.start_dt));
@@ -122,31 +116,48 @@
             const cell = element("div", "timeline-day", dayLabel(day));
             if (day.getUTCDay() === 0) cell.classList.add("sunday");
             if (day.getUTCDay() === 6) cell.classList.add("saturday");
-            if (now >= day && now < new Date(day.getTime() + DAY)) cell.classList.add("today");
             dayCells.append(cell);
         }
         head.append(dayCells);
         grid.append(head);
 
-        function track() {
-            const node = element("div", "timeline-track");
-            if (now >= axisStart && now < axisEnd) {
-                const line = element("span", "timeline-now");
+        // 今の時刻の赤い線。行ごとに作っておき、placeNow で動かす（表示している範囲の外なら隠す）
+        const nowLines = [];
+        function nowLine() {
+            const line = element("span", "timeline-now");
+            nowLines.push(line);
+            return line;
+        }
+        function placeNow() {
+            const now = nowInJapan();
+            const inside = now >= axisStart && now < axisEnd;
+            for (const line of nowLines) {
+                line.hidden = !inside;
                 line.style.left = `${((now - axisStart) / span) * 100}%`;
-                node.append(line);
             }
+            [...dayCells.children].forEach((cell, i) => {
+                const day = axisStart.getTime() + i * DAY;
+                cell.classList.toggle("today", now >= day && now < day + DAY);
+            });
+        }
+
+        function track(lanes = 1) {
+            const node = element("div", "timeline-track");
+            node.style.setProperty("--lanes", lanes);
+            node.append(nowLine());
             return node;
         }
 
         // 1 行に横棒を並べる。kind は色を決める（period・raffle・task）。
-        // bars は { item（start_dt と end_dt を持つ）, name（説明に出す名前）, text（棒の中の文字） } の配列
-        function barRow(kind, rowName, bars) {
+        // bars は { item（start_dt と end_dt を持つ）, name（説明に出す名前）, text（棒の中の文字）, lane（段。0 から） } の配列
+        function barRow(kind, rowName, bars, lanes = 1) {
             const row = element("div", `timeline-row schedule-row ${kind}`);
             row.dataset.kind = kind;
-            const lane = track();
-            for (const { item, name, text } of bars) {
+            const lane = track(lanes);
+            for (const { item, name, text, lane: laneIndex = 0 } of bars) {
                 const bar = element("button", "timeline-bar schedule-bar");
                 bar.type = "button";
+                bar.style.setProperty("--lane", laneIndex);
                 Object.assign(bar.style, position(parseDateTime(item.start_dt), parseDateTime(item.end_dt)));
                 const label = `${name}: ${formatRange(item)}`;
                 bar.title = label;
@@ -164,9 +175,24 @@
         if (period.raffles.length) {
             barRow("raffle", "抽選", period.raffles.map((raffle, i) => ({ item: raffle, name: `抽選 ${i + 1} の受付`, text: `抽選 ${i + 1}` })));
         }
-        for (const task of period.task_sets) {
-            const name = `${task.task_name}（${task.manpower_need} 人）`;
-            barRow("task", name, [{ item: task, name, text: `${task.manpower_need} 人` }]);
+        // 任務は、種類ごとに 1 行にまとめる（最初の任務が早い種類から）。同じ種類で時間が重なる任務は、
+        // 行の中で段を分ける（端が接するだけなら同じ段に並べる）
+        const byType = new Map();
+        const byStart = [...period.task_sets].sort((a, b) => parseDateTime(a.start_dt) - parseDateTime(b.start_dt) || a.id - b.id);
+        for (const task of byStart) {
+            if (!byType.has(task.task_type_id)) byType.set(task.task_type_id, []);
+            byType.get(task.task_type_id).push(task);
+        }
+        for (const tasks of byType.values()) {
+            const laneEnds = [];  // 段ごとの、最後に置いた任務の終わり
+            const bars = tasks.map((task) => {
+                const start = parseDateTime(task.start_dt);
+                let lane = laneEnds.findIndex((end) => end <= start);
+                if (lane < 0) lane = laneEnds.length;
+                laneEnds[lane] = parseDateTime(task.end_dt);
+                return { item: task, name: `${task.task_name}（${task.manpower_need} 人）`, text: `${task.manpower_need} 人`, lane };
+            });
+            barRow("task", tasks[0].task_name, bars, laneEnds.length);
         }
 
         // グラフ: 同時に必要な人数（棒）と、対応できる人数（点線）。上の棒と同じ時間の軸に、区間ごとの高さで描く。
@@ -229,12 +255,7 @@
             scaleLabel.textContent = scale ? `${scale} 人` : "";
         }
         updateBars();
-        if (now >= axisStart && now < axisEnd) {
-            const line = element("span", "timeline-now");
-            line.style.left = `${((now - axisStart) / span) * 100}%`;
-            histogram.append(line);
-        }
-        histogram.append(scaleLabel, tip);
+        histogram.append(nowLine(), scaleLabel, tip);
 
         // 対応できる人数の点線。人数が変わるところは、縦の点線でつなぐ
         function drawAvailability() {
@@ -299,7 +320,7 @@
 
         const legend = element("div", "schedule-legend");
         for (const [kind, text] of [["period", "申し込み期間"], ["raffle", "抽選の受付"], ["task", "任務・必要な人数"],
-            ["available", "対応できる人（非番ではない人）"]]) {
+            ["available", "対応できる人"]]) {
             const item = element("span", `schedule-legend-item ${kind}`);
             item.append(element("i", ""), document.createTextNode(text));
             legend.append(item);
@@ -330,13 +351,11 @@
             table.append(element("p", "timeline-empty", "任務がありません。"));
         }
 
-        // 対応できる人数は、任務のある時間（最初の任務の始まりから、最後の任務の終わりまで）だけ読み込む
+        // 対応できる人数は、任務のある時間（最初の任務の始まりから、最後の任務の終わりまで）だけ、サーバーが返す
         if (segments.length) {
-            const from = segments[0].from;
-            const to = new Date(Math.max(...segments.map((segment) => segment.to)));
-            loadTimeline(from, to).then((timeline) => {
+            loadAvailability(period.id).then((data) => {
                 if (!histogram.isConnected) return;  // 読み込んでいる間に、別の期間を表示した
-                available = availability(timeline, from, to);
+                available = availability(data);
                 scale = Math.max(peakTotal, ...available.map((part) => part.available));
                 updateBars();
                 drawAvailability();
@@ -359,6 +378,27 @@
         scroll.append(grid);
         root.replaceChildren(legend, message, scroll, table,
             element("p", "timeline-legend", "棒にカーソルを合わせる（スマートフォンでは押す）と、日時と人数が表示されます。"
-                + "点線は、その時間に非番ではない、有効な一般ユーザーの人数です（ほかの任務の担当は数えていません）。赤い線は今の時刻です。"));
+                + "点線は、その時間に非番でもなく、ほかの期間の任務も担当していない、有効な一般ユーザーの人数です。"
+                + "赤い線は今の時刻です。"));
+
+        placeNow();
+        // 棒の中の文字は、棒に収まるときだけ出す（細い棒で「3…」のように切れないように）。画面の幅が変わったら確かめ直す
+        function fitBarTexts() {
+            for (const text of grid.querySelectorAll(".schedule-bar .timeline-bar-text")) {
+                text.hidden = false;
+                text.hidden = text.scrollWidth > text.clientWidth;
+            }
+        }
+        const resize = new ResizeObserver(fitBarTexts);
+        resize.observe(grid);
+        // 開いている間も、今の時刻の線を動かす。別の期間を表示したら（この表が画面から外れたら）止める
+        const timer = setInterval(() => {
+            if (grid.isConnected) {
+                placeNow();
+                return;
+            }
+            clearInterval(timer);
+            resize.disconnect();
+        }, NOW_INTERVAL);
     };
 })();
