@@ -178,18 +178,20 @@ def test_finished_entry_has_buttons_when_past_rule_is_off(driver, db, make_user,
 def test_rules_text_follows_settings(driver, make_user, rules):
     _, wait = open_page(driver, make_user)
     rules_text = lambda d: d.find_element(By.ID, "unavailable-rules").text
+    # 応募中・担当の任務と重なる日時は、設定にかかわらず登録できないので、いつも最後に出る
+    tasks = "応募中・担当の任務と重なる日時も登録できません。"
     wait.until(lambda d: rules_text(d) == "過去の日時や、登録済みの日程と重なる期間は登録できません。"
-                                          "すでに始まっている日程は、変更も削除もできません。")
+                                          "すでに始まっている日程は、変更も削除もできません。" + tasks)
 
     rules(past=False)
     open_calendar_again(driver, wait)
-    wait.until(lambda d: rules_text(d) == "登録済みの日程と重なる期間は登録できません。")
+    wait.until(lambda d: rules_text(d) == "登録済みの日程と重なる期間は登録できません。" + tasks)
 
     rules(overlap=False)
     open_calendar_again(driver, wait)
-    wait.until(lambda d: rules_text(d) == "過去の日時は登録できません。すでに始まっている日程は、変更も削除もできません。")
+    wait.until(lambda d: rules_text(d) == "過去の日時は登録できません。すでに始まっている日程は、変更も削除もできません。" + tasks)
 
     rules(past=False, overlap=False)
     # 画面はルールを読み込んでから表示されるので、メニューを押せた時点で説明は書き換わっている
     open_calendar_again(driver, wait)
-    assert rules_text(driver) == ""
+    assert rules_text(driver) == "応募中・担当の任務と重なる日時は登録できません。"

@@ -330,7 +330,8 @@
             if (settings.reject_overlapping_unavailable) rules.push("登録済みの日程と重なる期間");
             const text = rules.length ? [`${rules.join("や、")}は登録できません。`] : [];
             if (settings.reject_past_unavailable) text.push("すでに始まっている日程は、変更も削除もできません。");
-            text.push("応募している任務と重なる日時も登録できません。");
+            // 応募中・担当の任務と重なる日時は、設定にかかわらず登録できない（ほかのルールがないときは「も」を付けない）
+            text.push(`応募中・担当の任務と重なる日時${text.length ? "も" : "は"}登録できません。`);
             document.getElementById("unavailable-rules").textContent = text.join("");
         }
 
