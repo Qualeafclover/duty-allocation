@@ -1,4 +1,4 @@
-"""任務の応募と取り消し、応募と非番の日時の重なり。API を通さず、ルールと保存される値を直接確かめる"""
+"""任務の応募と取り消し、当選した任務の辞退、応募と非番の日時の重なり。API を通さず、ルールと保存される値を直接確かめる"""
 from datetime import timedelta
 from types import SimpleNamespace
 
@@ -8,7 +8,8 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from app.routers.applications import (
-    ApplicationCreate, apply, cancel, list_my_applications, list_open_applications, list_upcoming,
+    ApplicationCreate, apply, cancel, list_my_applications, list_open_applications, list_upcoming, undo_withdrawal,
+    withdraw,
 )
 from app.routers.unavailable import check_no_application_overlap
 
@@ -23,6 +24,10 @@ def now(conn):
     return conn.execute(text("SELECT LOCALTIMESTAMP")).scalar()
 
 
+def insert_rand_source(conn):
+    return insert(conn, "INSERT INTO rand_source (chain_hash, round_number, avail_dt) VALUES (repeat('0', 64), 1, '2020-01-01')")
+
+
 def set_overlap_rule(conn, on):
     conn.execute(text("UPDATE app_settings SET reject_overlapping_application = :on"), {"on": on})
 
@@ -31,7 +36,8 @@ def set_overlap_rule(conn, on):
 def world(conn, now):
     """受付中の抽選がある期間を作る。期間は過去に始まっているので、API ではなくデータベースに直接入れる。
 
-    - 抽選: 受付中（open）、受付が終わった（closed）、まだ始まっていない（future）
+    - 抽選: 受付中（open）、受付が終わって結果が出た（closed）、まだ始まっていない（future）。
+      closed の結果が出ているので、open に応募できる（前の抽選の結果を待たない）
     - 任務: A（3 日後 9:00〜10:00）、B（A と 30 分重なる）、C（A のすぐ後。端が接するだけ）、D（別の日）"""
     set_overlap_rule(conn, True)
     user = insert(conn, "INSERT INTO users (login_id, name) VALUES ('unit-apply', '応募者')")
@@ -40,8 +46,9 @@ def world(conn, now):
     period = insert(conn, "INSERT INTO period (name, start_dt, end_dt) VALUES ('unit-期間', :s, :e)",
                     s=now - timedelta(days=1), e=now + timedelta(days=2))
     raffles = {
-        "closed": insert(conn, "INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
-                         p=period, s=now - timedelta(days=1), e=now - timedelta(hours=2)),
+        "closed": insert(conn, "INSERT INTO raffle (period_id, start_dt, end_dt, rand_source_id, drawn_dt) "
+                               "VALUES (:p, :s, :e, :r, :d)", p=period, s=now - timedelta(days=1),
+                         e=now - timedelta(hours=2), r=insert_rand_source(conn), d=now - timedelta(hours=1)),
         "open": insert(conn, "INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
                        p=period, s=now - timedelta(hours=1), e=now + timedelta(hours=1)),
         "future": insert(conn, "INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
@@ -385,3 +392,213 @@ def test_status_accepts_only_decided_values(conn, world):
         conn.execute(text("ROLLBACK TO SAVEPOINT s"))
     with pytest.raises(IntegrityError):
         add_assignment(conn, world, "A", "applied", raffle="open")
+
+
+# --- 前の抽選の結果を待つ ---
+
+def test_next_raffle_waits_until_the_previous_result_is_out(conn, world):
+    """同じ期間の前の抽選（closed）の結果が出るまでは、受付の期間に入っていても応募できない"""
+    conn.execute(text("UPDATE raffle SET drawn_dt = NULL WHERE id = :id"), {"id": world.raffles["closed"]})
+    rejects(conn, world, 409, "前の抽選の結果が出るまで")
+    (raffle,) = [r for r in list_open_applications(conn, world.user) if r["period_id"] == world.period]
+    assert raffle["waiting_for_previous"] is True
+    assert task_row([raffle], world, "A")["conflict"] == "前の抽選の結果が出るまで、この抽選には応募できません"
+
+
+def test_raffle_with_a_result_takes_no_more_applications(conn, world):
+    """デモ用の時計を戻すと、結果が出た抽選の受付の期間に戻ることがある。それでも応募は受け付けない"""
+    conn.execute(text("UPDATE raffle SET rand_source_id = :r, drawn_dt = LOCALTIMESTAMP WHERE id = :id"),
+                 {"r": insert_rand_source(conn), "id": world.raffles["open"]})
+    rejects(conn, world, 409, "受付中ではありません")
+    assert not [r for r in list_open_applications(conn, world.user) if r["period_id"] == world.period]
+
+
+def test_disqualified_application_is_shown_but_no_longer_live(conn, world):
+    """時間が重なる任務（B）の担当が決まって、受付中の抽選の応募（A）が外れたとき"""
+    add_assignment(conn, world, "B", "Selected")
+    application = add_assignment(conn, world, "A", "Disqualified", raffle="open")
+    states = {row["id"]: row["state"] for row in list_my_applications(conn, world.user)}
+    assert states[application] == "disqualified"
+    # 受付中の一覧では、応募中としては出さず、担当と重なる理由を出す（取り消しもできない）
+    row = task_row(list_open_applications(conn, world.user), world, "A")
+    assert row["application_id"] is None and "担当の任務" in row["conflict"]
+    with pytest.raises(HTTPException) as error:
+        cancel(conn, world.user, application)
+    assert error.value.status_code == 409
+
+
+
+# --- 担当がもう決まった人数（満員の任務） ---
+
+def test_lists_show_how_many_already_hold_the_task(conn, world):
+    """前の抽選で当選した人（辞退していない）を数える。辞退した人、落選した人、応募しただけの人は数えない"""
+    add_assignment(conn, world, "D", "Selected", user=world.other_user)
+    add_assignment(conn, world, "C", "Selected", user=world.other_user, withdrawn=True)
+    add_assignment(conn, world, "C", "Rejected")
+    add_assignment(conn, world, "B", "Applied", raffle="open", user=world.other_user)
+    (raffle,) = [r for r in list_open_applications(conn, world.user) if r["period_id"] == world.period]
+    held = {t["id"]: t["held"] for t in raffle["task_sets"]}
+    assert [held[world.task_sets[k]] for k in "ABCD"] == [0, 0, 0, 1]
+    upcoming = {t["id"]: t["held"] for t in upcoming_by_name(conn)["unit-期間"]["task_sets"]}
+    assert upcoming == held
+
+
+def test_full_task_still_takes_applications(conn, world):
+    """満員の任務にも応募できる（受付中に辞退する人がいれば、当選することがあるため）"""
+    add_assignment(conn, world, "D", "Selected", user=world.other_user)
+    row = task_row(list_open_applications(conn, world.user), world, "D")
+    assert (row["held"], row["manpower_need"], row["conflict"]) == (1, 1, None)
+    assert apply(conn, world.user, body(world, "D"))
+
+
+# --- 当選した任務の辞退と、辞退の取り消し ---
+
+def assignment_row(conn, assignment_id):
+    return conn.execute(text("SELECT status, withdrawn_dt FROM assignment WHERE id = :id"),
+                        {"id": assignment_id}).one()
+
+
+def set_withdrawal_rule(conn, on):
+    conn.execute(text("UPDATE app_settings SET allow_withdrawal = :on"), {"on": on})
+
+
+def my_row(conn, world, assignment_id):
+    (row,) = [a for a in list_my_applications(conn, world.user) if a["id"] == assignment_id]
+    return row
+
+
+def refused(action, conn, world, assignment_id, status, match):
+    with pytest.raises(HTTPException) as error:
+        action(conn, world.user, assignment_id)
+    assert error.value.status_code == status
+    assert match in error.value.detail
+
+
+def raffle_end(conn, world, raffle="open"):
+    return conn.execute(text("SELECT end_dt FROM raffle WHERE id = :id"), {"id": world.raffles[raffle]}).scalar()
+
+
+def test_withdraw_frees_the_seat_and_can_be_undone_until_the_raffle_closes(conn, world, now):
+    won = add_assignment(conn, world, "D", "Selected")  # 前の抽選（closed）で当選した
+    assert my_row(conn, world, won)["withdraw_until"] == raffle_end(conn, world)
+    withdraw(conn, world.user, won)
+    assert tuple(assignment_row(conn, won)) == ("Withdrawn", now)
+    # 空いた枠は、受付中の抽選で埋める（画面の「人数」にもすぐ出る）
+    assert task_row(list_open_applications(conn, world.other_user), world, "D")["held"] == 0
+    row = my_row(conn, world, won)
+    assert (row["state"], row["withdraw_until"], row["undo_until"]) == ("withdrawn", None, raffle_end(conn, world))
+
+    undo_withdrawal(conn, world.user, won)
+    assert tuple(assignment_row(conn, won)) == ("Selected", None)  # 辞退の記録は残さない
+    assert task_row(list_open_applications(conn, world.other_user), world, "D")["held"] == 1
+
+
+def test_cannot_withdraw_when_the_setting_is_off_but_can_still_undo(conn, world):
+    won = add_assignment(conn, world, "D", "Selected")
+    other = add_assignment(conn, world, "C", "Selected")
+    withdraw(conn, world.user, other)
+    set_withdrawal_rule(conn, False)
+    assert my_row(conn, world, won)["withdraw_until"] is None
+    refused(withdraw, conn, world, won, 409, "受け付けていません")
+    assert assignment_row(conn, won).status == "Selected"
+    # 辞退した人は、オフのあいだも取り消せる
+    assert my_row(conn, world, other)["undo_until"] == raffle_end(conn, world)
+    undo_withdrawal(conn, world.user, other)
+    assert assignment_row(conn, other).status == "Selected"
+
+
+@pytest.mark.parametrize("change", [
+    # 抽選と抽選のあいだ（受付中の抽選がない）
+    "UPDATE raffle SET start_dt = LOCALTIMESTAMP + interval '30 minutes' WHERE id = :open",
+    # 前の抽選の結果を待っている
+    "UPDATE raffle SET drawn_dt = NULL WHERE id = :closed",
+])
+def test_can_withdraw_only_while_a_raffle_of_the_period_is_open(conn, world, change):
+    won = add_assignment(conn, world, "D", "Selected")
+    conn.execute(text(change), {"open": world.raffles["open"], "closed": world.raffles["closed"]})
+    assert my_row(conn, world, won)["withdraw_until"] is None
+    refused(withdraw, conn, world, won, 409, "抽選の受付中だけ")
+
+
+def test_a_raffle_of_another_period_does_not_open_withdrawal(conn, world, now):
+    """辞退できるのは、任務の期間の抽選の受付中だけ。ほかの期間の抽選が受付中でも、空いた枠を埋める抽選がない"""
+    conn.execute(text("UPDATE raffle SET start_dt = :s WHERE id = :id"),
+                 {"s": now + timedelta(minutes=30), "id": world.raffles["open"]})
+    other_period = add_period(conn, now, "unit-別の期間", -timedelta(hours=1), timedelta(days=1),
+                              raffles=[(-timedelta(hours=1), timedelta(hours=1))])
+    assert any(r["period_id"] == other_period for r in list_open_applications(conn, world.user))
+    won = add_assignment(conn, world, "D", "Selected")
+    refused(withdraw, conn, world, won, 409, "抽選の受付中だけ")
+
+
+@pytest.mark.parametrize("status, raffle", [
+    ("Applied", "open"), ("Rejected", "closed"), ("Completed", "closed"), ("Disqualified", "closed"),
+    ("Withdrawn", "closed"), ("Selected", None),  # 強制割り当て
+])
+def test_only_raffle_wins_can_be_withdrawn(conn, world, status, raffle):
+    assignment = add_assignment(conn, world, "D", status, raffle=raffle)
+    refused(withdraw, conn, world, assignment, 409, "抽選で当選した任務だけ")
+
+
+def test_cannot_withdraw_or_undo_for_another_user(conn, world):
+    won = add_assignment(conn, world, "D", "Selected", user=world.other_user)
+    refused(withdraw, conn, world, won, 404, "見つかりません")
+    withdraw(conn, world.other_user, won)
+    refused(undo_withdrawal, conn, world, won, 404, "見つかりません")
+
+
+def test_cannot_undo_after_the_raffle_closed(conn, world, now):
+    won = add_assignment(conn, world, "D", "Selected")
+    withdraw(conn, world.user, won)
+    conn.execute(text("UPDATE raffle SET end_dt = :e WHERE id = :id"), {"e": now, "id": world.raffles["open"]})
+    assert my_row(conn, world, won)["undo_until"] is None
+    refused(undo_withdrawal, conn, world, won, 409, "辞退したときの抽選の受付中だけ")
+
+
+def test_cannot_undo_a_withdrawal_from_an_earlier_raffle(conn, world, now):
+    """前の抽選（closed）の受付中にした辞退は、次の抽選（open）の受付中でも取り消せない（空いた枠は closed で埋まった）"""
+    won = add_assignment(conn, world, "D", "Selected")
+    conn.execute(text("UPDATE assignment SET status = 'Withdrawn', withdrawn_dt = :w WHERE id = :id"),
+                 {"w": now - timedelta(hours=3), "id": won})
+    assert my_row(conn, world, won)["undo_until"] is None
+    refused(undo_withdrawal, conn, world, won, 409, "辞退したときの抽選の受付中だけ")
+
+
+def test_undo_needs_a_withdrawn_row(conn, world):
+    won = add_assignment(conn, world, "D", "Selected")
+    refused(undo_withdrawal, conn, world, won, 409, "辞退した任務ではありません")
+
+
+@pytest.mark.parametrize("after_withdrawing, match", [
+    ("unavailable", "非番の日時"),
+    ("overlapping", "応募中の任務（unit-掃除"),
+    ("same", "先に応募を取り消してください"),
+])
+def test_undo_is_refused_when_it_would_clash(conn, world, after_withdrawing, match):
+    """辞退を取り消すことは、空いた枠を取り戻すこと。辞退したあとに、重なる非番の日時を登録したり、
+    重なる任務（同じ任務も）に応募したりしていれば断る。重なる応募は、設定がオフでも断る"""
+    set_overlap_rule(conn, False)
+    won = add_assignment(conn, world, "A", "Selected")
+    withdraw(conn, world.user, won)
+    start, end = world.times["A"]
+    if after_withdrawing == "unavailable":
+        add_unavailable(conn, world.user, start, end)
+    else:
+        application = apply(conn, world.user, body(world, "B" if after_withdrawing == "overlapping" else "A"))
+    refused(undo_withdrawal, conn, world, won, 409, match)
+    assert assignment_row(conn, won).status == "Withdrawn"
+    if after_withdrawing != "unavailable":
+        cancel(conn, world.user, application)  # 応募を取り消せば、辞退を取り消せる
+        undo_withdrawal(conn, world.user, won)
+        assert assignment_row(conn, won).status == "Selected"
+
+
+def test_withdrawn_task_no_longer_blocks_applications_or_unavailable(conn, world):
+    """辞退した任務と重なる任務に応募でき、重なる非番の日時も登録できる"""
+    won = add_assignment(conn, world, "A", "Selected")
+    rejects(conn, world, 409, "担当の任務", task="B")
+    withdraw(conn, world.user, won)
+    assert apply(conn, world.user, body(world, "B"))
+    start, end = world.times["A"]
+    check_no_application_overlap(conn, world.user, unavailable(start, start + timedelta(minutes=15)))  # B とは重ならない
+

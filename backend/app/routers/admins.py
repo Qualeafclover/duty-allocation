@@ -9,6 +9,7 @@ from app import auth
 from app.db import engine
 from app.deps import require_master
 from app.models import ActiveUpdate, UserCreate
+from app.routers.logs import log_account_active, log_account_created
 
 router = APIRouter()
 
@@ -26,7 +27,7 @@ def list_admins(session: str | None = Cookie(default=None)):
 
 @router.post("/api/master/admins", status_code=201)
 def create_admin(body: UserCreate, session: str | None = Cookie(default=None)):
-    require_master(session)
+    master = require_master(session)
     login_id, name = body.login_id.strip(), body.name.strip()
     if not login_id or not name:
         raise HTTPException(status_code=422, detail="ユーザーIDと名前を入力してください")
@@ -38,6 +39,7 @@ def create_admin(body: UserCreate, session: str | None = Cookie(default=None)):
                      f"RETURNING {ADMIN_COLUMNS}"),
                 {"login_id": login_id, "name": name, "password_hash": auth.hash_password(body.password)},
             ).first()
+            log_account_created(conn, master, row, "admin")
     except IntegrityError:
         raise HTTPException(status_code=409, detail="そのユーザーIDはすでに使われています")
     return dict(row._mapping)
@@ -45,8 +47,12 @@ def create_admin(body: UserCreate, session: str | None = Cookie(default=None)):
 
 @router.patch("/api/master/admins/{admin_id}")
 def set_admin_active(admin_id: int, body: ActiveUpdate, session: str | None = Cookie(default=None)):
-    require_master(session)
+    master = require_master(session)
     with engine.begin() as conn:
+        # もとの状態を読んで、変わったときだけ記録する（同時に変えられないよう、行をロックする）
+        was_active = conn.execute(
+            text("SELECT is_active FROM users WHERE id = :id AND role = 'admin' FOR UPDATE"), {"id": admin_id}
+        ).scalar()
         row = conn.execute(
             text("UPDATE users SET is_active = :is_active WHERE id = :id AND role = 'admin' "
                  f"RETURNING {ADMIN_COLUMNS}"),
@@ -57,6 +63,8 @@ def set_admin_active(admin_id: int, body: ActiveUpdate, session: str | None = Co
         if not body.is_active:
             # ログイン中なら、その場でログアウトさせる
             auth.delete_user_sessions(conn, admin_id)
+        if was_active != body.is_active:
+            log_account_active(conn, master, row, "admin", body.is_active)
     return dict(row._mapping)
 
 

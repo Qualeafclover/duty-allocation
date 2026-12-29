@@ -231,6 +231,30 @@ def test_list_shows_raffles_and_task_sets_under_their_period(conn, period, task_
     assert [(t["task_name"], t["manpower_need"]) for t in listed["task_sets"]] == [("unit-task", 3)]
 
 
+
+def test_list_shows_the_same_state_as_the_users_see(conn, now, task_type):
+    """「任務の応募」と同じ今の状態: 前の抽選の結果を待っている抽選と、担当がもう決まった人数（辞退した人は数えない）"""
+    def insert(sql, **params):
+        return conn.execute(text(sql + " RETURNING id"), params).scalar()
+    period_id = insert("INSERT INTO period (name, start_dt, end_dt) VALUES ('unit-始まった期間', :s, :e)",
+                       s=now - timedelta(days=1), e=now + timedelta(days=1))
+    first = insert("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
+                   p=period_id, s=now - timedelta(days=1), e=now - timedelta(hours=2))  # 結果がまだ
+    second = insert("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (:p, :s, :e)",
+                    p=period_id, s=now - timedelta(hours=1), e=now + timedelta(hours=1))
+    task = insert("INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+                  "VALUES (:t, :p, 3, :s, :e)", t=task_type, p=period_id, s=now + timedelta(days=2),
+                  e=now + timedelta(days=2, hours=1))
+    for status, withdrawn in [("Selected", False), ("Withdrawn", True), ("Applied", False)]:
+        user = insert("INSERT INTO users (login_id, name) VALUES (:l, 'unit-担当')", l=f"unit-held-{status}")
+        insert("INSERT INTO assignment (user_id, task_set_id, raffle_id, status, withdrawn_dt) "
+               "VALUES (:u, :t, :r, :s, CASE WHEN :w THEN LOCALTIMESTAMP END)",
+               u=user, t=task, r=first, s=status, w=withdrawn)
+    listed = next(p for p in list_periods(conn) if p["id"] == period_id)
+    assert [(r["id"], r["waiting_for_previous"]) for r in listed["raffles"]] == [(first, False), (second, True)]
+    assert [(t["id"], t["manpower_need"], t["held"]) for t in listed["task_sets"]] == [(task, 3, 1)]
+
+
 # --- 任務の削除 ---
 
 def task_set_exists(conn, task_set_id):

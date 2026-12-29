@@ -109,22 +109,23 @@ E2E_PASSWORD = "e2e-password"
 
 @pytest.fixture
 def rules(db):
-    """非番日時登録のルール（管理者の「詳細設定」）をテスト用に変える。設定はシステム全体で 1 つなので、
-    最初はどちらもオンにして、終わったら（失敗しても）テストの前の値に戻す"""
+    """管理者の「詳細設定」をテスト用に変える。設定はシステム全体で 1 つなので、
+    最初はすべてオンにして、終わったら（失敗しても）テストの前の値に戻す"""
     before = db.execute(
-        "SELECT reject_past_unavailable, reject_overlapping_unavailable, reject_overlapping_application FROM app_settings"
+        "SELECT reject_past_unavailable, reject_overlapping_unavailable, reject_overlapping_application, "
+        "allow_withdrawal FROM app_settings"
     ).fetchone()
 
-    def set_rules(past=True, overlap=True, application=True):
+    def set_rules(past=True, overlap=True, application=True, withdrawal=True):
         db.execute(
             "UPDATE app_settings SET reject_past_unavailable = %s, reject_overlapping_unavailable = %s, "
-            "reject_overlapping_application = %s",
-            (past, overlap, application),
+            "reject_overlapping_application = %s, allow_withdrawal = %s",
+            (past, overlap, application, withdrawal),
         )
     set_rules()
     yield set_rules
     set_rules(before["reject_past_unavailable"], before["reject_overlapping_unavailable"],
-              before["reject_overlapping_application"])
+              before["reject_overlapping_application"], before["allow_withdrawal"])
 
 
 @pytest.fixture

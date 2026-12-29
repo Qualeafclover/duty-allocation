@@ -258,3 +258,117 @@ def test_closed_raffle_does_not_accept_applications(driver, db, make_user, perio
     body = {"raffle_id": period["raffle"], "task_set_id": period["task_sets"]["A"]}
     assert api(driver, "POST", "/api/me/applications", body) == 409
     assert api(driver, "GET", "/api/me/applications/open") == 200
+
+
+def test_raffle_waits_for_the_previous_result(driver, db, make_user, period):
+    """同じ期間の前の抽選の結果が出ていないと、受付中でも応募できず、待っていると知らせる
+    （前の抽選には乱数がないので、結果は出ない）"""
+    now = now_in_db(db)
+    db.execute("UPDATE raffle SET start_dt = %s WHERE id = %s", (now - timedelta(minutes=30), period["raffle"]))
+    db.execute("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (%s, %s, %s)",
+               (period["id"], now - timedelta(hours=3), now - timedelta(hours=2)))
+    _, wait = open_applications(driver, make_user)
+    wait_for_rows(wait, period)
+    card = driver.find_element(By.CSS_SELECTOR, f'.application-raffle[data-raffle-id="{period["raffle"]}"]')
+    assert "前の抽選の結果を待っています" in card.text
+    a = row(driver, period, "A")
+    assert not a.find_element(By.CSS_SELECTOR, "button.primary-btn").is_enabled()
+    assert "前の抽選の結果が出るまで" in a.text
+
+
+def test_full_task_says_so_but_can_still_be_applied_to(driver, db, make_user, period):
+    """前の抽選で必要な人数が決まった任務は「今は満員」と出す。辞退が出たときのため、応募はできる"""
+    for _ in range(2):
+        insert_assignment(db, user_id(db, make_user()), period["task_sets"]["A"], None, "Selected")
+    insert_assignment(db, user_id(db, make_user()), period["task_sets"]["C"], None, "Selected")
+    _, wait = open_applications(driver, make_user)
+    wait_for_rows(wait, period)
+    a = row(driver, period, "A")
+    assert "今は満員" in a.text and "辞退する人がいれば" in a.text
+    assert "残り 1 人" in row(driver, period, "C").text
+    assert "2 人" in row(driver, period, "B").text and "残り" not in row(driver, period, "B").text
+    text = click_and_wait(driver, wait, a.find_element(By.CSS_SELECTOR, "button.primary-btn"))
+    assert "応募しました" in text
+
+
+# --- 当選した任務の辞退 ---
+
+def earlier_win(db, period, login_id, task="A"):
+    """同じ期間の前の抽選（結果が出た）で、login_id の人が任務に当選した行を作る。前の抽選の ID と、当選の ID を返す"""
+    now = now_in_db(db)
+    # 結果が出た抽選には乱数の行が要る（中身は使わない。default チェーンではないので、drand から取得もしない）
+    rand_source = db.execute(
+        "INSERT INTO rand_source (chain_hash, round_number, avail_dt) VALUES (repeat('0', 64), 1, %s) RETURNING id",
+        (now - timedelta(hours=2),),
+    ).fetchone()["id"]
+    raffle = db.execute(
+        "INSERT INTO raffle (period_id, start_dt, end_dt, rand_source_id, drawn_dt) "
+        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+        (period["id"], now - timedelta(hours=20), now - timedelta(hours=2), rand_source, now - timedelta(hours=2)),
+    ).fetchone()["id"]
+    return raffle, insert_assignment(db, user_id(db, login_id), period["task_sets"][task], raffle, "Selected")
+
+
+def mine_row(driver, application_id):
+    return driver.find_element(By.CSS_SELECTOR, f'#my-applications tr[data-application-id="{application_id}"]')
+
+
+def assignment_in_db(db, assignment_id):
+    return db.execute("SELECT status, withdrawn_dt IS NOT NULL AS withdrawn FROM assignment WHERE id = %s",
+                      (assignment_id,)).fetchone()
+
+
+def test_user_withdraws_a_win_and_undoes_it(driver, db, make_user, period):
+    """当選した任務を、同じ期間の抽選の受付中に辞退すると、空いた枠がすぐ見える。受付中なら取り消せる"""
+    login_id = make_user()
+    _, won = earlier_win(db, period, login_id)
+    earlier_win(db, period, make_user())  # A（2 人）は満員
+    _, wait = open_applications(driver, make_user, login_id)
+    wait.until(lambda d: my_state(d, won) == ("selected", "当選"))
+    assert "今は満員" in row(driver, period, "A").text
+    assert "辞退できます" in mine_row(driver, won).text
+
+    # 確認ダイアログで「キャンセル」なら、辞退しない
+    withdraw_button = mine_row(driver, won).find_element(By.XPATH, ".//button[text()='辞退する']")
+    withdraw_button.click()
+    wait.until(EC.alert_is_present())
+    driver.switch_to.alert.dismiss()
+    assert assignment_in_db(db, won) == {"status": "Selected", "withdrawn": False}
+
+    driver.execute_script("arguments[0].textContent = ''", message(driver))
+    withdraw_button.click()
+    wait.until(EC.alert_is_present())
+    assert "取り消せます" in driver.switch_to.alert.text
+    driver.switch_to.alert.accept()
+    wait.until(lambda d: "辞退しました" in message(d).text)
+    assert assignment_in_db(db, won) == {"status": "Withdrawn", "withdrawn": True}
+    wait.until(lambda d: my_state(d, won) == ("withdrawn", "辞退"))
+    assert "取り消せます" in mine_row(driver, won).text
+    assert "残り 1 人" in row(driver, period, "A").text
+
+    text = click_and_wait(driver, wait, mine_row(driver, won).find_element(By.XPATH, ".//button[text()='辞退を取り消す']"))
+    assert "辞退を取り消しました" in text
+    wait.until(lambda d: my_state(d, won) == ("selected", "当選"))
+    assert assignment_in_db(db, won) == {"status": "Selected", "withdrawn": False}
+    assert "今は満員" in row(driver, period, "A").text
+
+
+def test_withdrawal_turned_off_hides_the_button(driver, db, make_user, period, rules):
+    rules(withdrawal=False)
+    login_id = make_user()
+    _, won = earlier_win(db, period, login_id)
+    earlier_win(db, period, make_user())
+    _, wait = open_applications(driver, make_user, login_id)
+    wait.until(lambda d: my_state(d, won) == ("selected", "当選"))
+    assert mine_row(driver, won).find_elements(By.TAG_NAME, "button") == []
+    assert "辞退を受け付けていません" in driver.find_element(By.ID, "my-application-rules").text
+    assert "空きは出ません" in row(driver, period, "A").text
+    assert api(driver, "POST", f"/api/me/applications/{won}/withdrawal") == 409
+
+
+def test_admin_turns_withdrawal_off(driver, db, make_user, rules):
+    wait = open_settings(driver, make_user)
+    assert checkbox(driver, "allow_withdrawal").is_selected()
+    checkbox(driver, "allow_withdrawal").click()
+    assert "設定を保存しました" in save(driver, wait).text
+    assert db.execute("SELECT allow_withdrawal FROM app_settings").fetchone()["allow_withdrawal"] is False

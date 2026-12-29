@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, NaiveDatetime
 from sqlalchemy import text
 
+from app import jobs
 from app.db import engine
 from app.demo import ENABLED
 
@@ -90,19 +91,28 @@ def read_clock():
         return clock_state(conn)
 
 
+# 時計を動かしたら、時間が来た処理（drand の乱数の取得など）を待たずに動かす（app/jobs.py）。
+# 保存してから（トランザクションを閉じてから）呼ぶので、処理は新しい時刻で動く
+
 @router.post("/api/demo-clock/shift")
 def shift_clock(body: Shift):
     with engine.begin() as conn:
-        return shift(conn, body.seconds)
+        state = shift(conn, body.seconds)
+    jobs.wake()
+    return state
 
 
 @router.put("/api/demo-clock")
 def set_clock(body: SetTime):
     with engine.begin() as conn:
-        return set_time(conn, body.now)
+        state = set_time(conn, body.now)
+    jobs.wake()
+    return state
 
 
 @router.delete("/api/demo-clock")
 def reset_clock():
     with engine.begin() as conn:
-        return reset(conn)
+        state = reset(conn)
+    jobs.wake()
+    return state

@@ -9,7 +9,8 @@ from app.deps import require_admin, require_user
 router = APIRouter()
 
 
-SETTINGS_COLUMNS = "reject_past_unavailable, reject_overlapping_unavailable, reject_overlapping_application"
+SETTINGS_COLUMNS = ("reject_past_unavailable, reject_overlapping_unavailable, reject_overlapping_application, "
+                    "allow_withdrawal")
 
 
 def get_settings(conn):
@@ -20,6 +21,7 @@ class SettingsUpdate(BaseModel):
     reject_past_unavailable: bool
     reject_overlapping_unavailable: bool
     reject_overlapping_application: bool
+    allow_withdrawal: bool
 
 
 @router.get("/api/settings")
@@ -37,7 +39,8 @@ def update_settings(body: SettingsUpdate, session: str | None = Cookie(default=N
         row = conn.execute(
             text("UPDATE app_settings SET reject_past_unavailable = :reject_past_unavailable, "
                  "reject_overlapping_unavailable = :reject_overlapping_unavailable, "
-                 "reject_overlapping_application = :reject_overlapping_application "
+                 "reject_overlapping_application = :reject_overlapping_application, "
+                 "allow_withdrawal = :allow_withdrawal "
                  f"WHERE id = 1 RETURNING {SETTINGS_COLUMNS}"),
             body.model_dump(),
         ).one()

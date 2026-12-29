@@ -306,13 +306,18 @@ def test_invalid_points_are_rejected(driver, db, make_user):
     user_in_db(wait, db, login_id, task_points=0)
 
 
-def test_reason_is_optional_and_not_saved_yet(driver, db, make_user):
+def test_reason_is_optional(driver, db, make_user):
     login_id = make_user()
     wait = open_admin(driver)
-    open_points_form(driver, wait, login_id, 2, reason="当番を代わってもらったため")
+    open_points_form(driver, wait, login_id, 2)
     user_in_db(wait, db, login_id, task_points=2)
-    # 理由は今後の記録機能のための欄で、まだどこにも保存されない
     assert driver.find_element(By.ID, "field-reason").get_attribute("required") is None
+    # 理由がなくても、記録に残る（理由のある記録は e2e/test_logs.py）
+    log = db.execute(
+        "SELECT l.details FROM log l JOIN users u ON u.id = l.user_id "
+        "WHERE u.login_id = %s AND l.event_name = 'points_adjusted'", (login_id,)
+    ).fetchone()
+    assert log["details"].endswith("（0 pt → 2 pt）。理由の入力はありません")
 
 
 def test_points_total_over_limit_is_rejected(driver, db, make_user):

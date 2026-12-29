@@ -3,6 +3,7 @@
 import re
 from datetime import datetime, timedelta
 
+from selenium.common.exceptions import StaleElementReferenceException
 from selenium.webdriver.common.action_chains import ActionChains
 from selenium.webdriver.common.by import By
 from selenium.webdriver.support.ui import Select, WebDriverWait
@@ -471,3 +472,50 @@ def test_general_user_cannot_delete_tasks(driver, db, make_user, make_task):
     log_in_as_new_user(driver, make_user)
     assert api(driver, "DELETE", f"/api/periods/{period['id']}/task_sets/{task_set_ids(db, name)[0]}") == 403
     assert len(task_set_ids(db, name)) == 3
+
+
+def test_detail_shows_the_same_state_as_the_users_see(driver, db, make_task, make_user):
+    """「詳細」の任務の一覧の「人数」と、抽選の状態は、一般ユーザーの「任務の応募」と同じ。
+    開き直すと、そのあいだに変わった人数も出る"""
+    task = make_task()
+    name, now = unique("E2E 状態の期間"), now_in_db(db)
+    period = db.execute("INSERT INTO period (name, start_dt, end_dt) VALUES (%s, %s, %s) RETURNING *",
+                        (name, now - timedelta(days=1), now + timedelta(days=1))).fetchone()
+    # 前の抽選は結果が出ていない（乱数がないので出ない）ので、受付中の抽選は、前の結果を待っている
+    for begin, end in [(-20, -2), (-1, 1)]:
+        db.execute("INSERT INTO raffle (period_id, start_dt, end_dt) VALUES (%s, %s, %s)",
+                   (period["id"], now + timedelta(hours=begin), now + timedelta(hours=end)))
+    task_sets = [db.execute(
+        "INSERT INTO task_set (task_type_id, period_id, manpower_need, start_dt, end_dt) "
+        "VALUES (%s, %s, %s, %s, %s) RETURNING id",
+        (task["id"], period["id"], need, period["end_dt"] + timedelta(hours=hour),
+         period["end_dt"] + timedelta(hours=hour + 1))).fetchone()["id"] for hour, need in [(1, 2), (3, 1), (5, 1)]]
+
+    def hold(task_set):
+        db.execute("INSERT INTO assignment (user_id, task_set_id, raffle_id, status) VALUES "
+                   "((SELECT id FROM users WHERE login_id = %s), %s, NULL, 'Selected')", (make_user(), task_set))
+    hold(task_sets[0])
+    hold(task_sets[1])
+    def column(table, index):
+        """表の列の文字（開いたときに読み込み直して描き直すので、毎回探し直す）"""
+        try:
+            return [row.find_elements(By.TAG_NAME, "td")[index].text
+                    for row in driver.find_elements(By.CSS_SELECTOR, f"#{table} tr")]
+        except StaleElementReferenceException:
+            return None
+
+    wait = open_admin(driver)
+    open_detail(driver, wait, name)
+    wait.until(lambda d: column("taskSetTableBody", 2) == [
+        "残り 1 人\n必要な人数 2 人のうち 1 人決定",
+        "今は満員\n必要な人数 1 人が決まっています。辞退する人がいれば、当選することがあります",
+        "1 人",
+    ])
+    assert column("raffleTableBody", 3) == ["結果待ち", "前の抽選の結果待ち（まだ応募できません）"]
+
+    # ほかのページから開き直すと、読み込み直す
+    hold(task_sets[2])
+    show_page(driver, wait, "dashboard")
+    open_detail(driver, wait, name)
+    wait.until(lambda d: (column("taskSetTableBody", 2) or [""])[-1].startswith("今は満員"))
+
