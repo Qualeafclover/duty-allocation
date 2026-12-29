@@ -6,6 +6,7 @@ from sqlalchemy import text
 from app.db import engine
 from app.deps import require_admin
 from app.models import ActiveUpdate
+from app.routers.logs import log_task_type_active, log_task_type_created
 
 router = APIRouter()
 
@@ -26,23 +27,30 @@ def list_tasks(session: str | None = Cookie(default=None)):
 
 @router.post("/api/tasks", status_code=201)
 def create_task(body: TaskCreate, session: str | None = Cookie(default=None)):
-    require_admin(session)
+    admin = require_admin(session)
     name = body.name.strip()
     if not name:
         raise HTTPException(status_code=422, detail="任務名を入力してください")
     with engine.begin() as conn:
         row = conn.execute(text("INSERT INTO task_type (name, points) VALUES (:name, :points) RETURNING id, name, points, is_active"), {"name": name, "points": body.points}).first()
+        log_task_type_created(conn, admin, row)
     return dict(row._mapping)
 
 
 @router.patch("/api/tasks/{task_id}")
 def set_task_active(task_id: int, body: ActiveUpdate, session: str | None = Cookie(default=None)):
-    require_admin(session)
+    admin = require_admin(session)
     with engine.begin() as conn:
+        # もとの状態を読んで、変わったときだけ記録する（同時に変えられないよう、行をロックする）
+        was_active = conn.execute(
+            text("SELECT is_active FROM task_type WHERE id = :id FOR UPDATE"), {"id": task_id}
+        ).scalar()
         row = conn.execute(
             text("UPDATE task_type SET is_active = :is_active WHERE id = :id RETURNING id, name, points, is_active"),
             {"id": task_id, "is_active": body.is_active},
         ).first()
-    if row is None:
-        raise HTTPException(status_code=404, detail="任務が見つかりません")
+        if row is None:
+            raise HTTPException(status_code=404, detail="任務が見つかりません")
+        if was_active != body.is_active:
+            log_task_type_active(conn, admin, row, body.is_active)
     return dict(row._mapping)

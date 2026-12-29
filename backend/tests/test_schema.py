@@ -34,6 +34,8 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
     ("rand_source", "is_demo"),
     ("app_settings", "reject_overlapping_application"),
     ("app_settings", "allow_withdrawal"),
+    ("log", "admin_id"),
+    ("log", "user_id"),
 ])
 def test_missing_column_fails_with_reset_message(conn, table, column):
     # ロールバックされるので、実際の列は消えない

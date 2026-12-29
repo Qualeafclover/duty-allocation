@@ -2424,3 +2424,24 @@ tr.finished td {
     font-size: 11px;
     line-height: 1.6;
 }
+
+/* 「記録」のページ（frontend/logs.js） */
+.logs-table .log-dt,
+.logs-table .log-event {
+    white-space: nowrap;
+}
+
+.logs-table .log-event {
+    color: var(--ink);
+    font-weight: 600;
+}
+
+.logs-table .log-details {
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+}
+
+.logs-more {
+    display: block;
+    margin: 14px auto 0;
+}

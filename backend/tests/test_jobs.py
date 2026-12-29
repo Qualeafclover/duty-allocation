@@ -34,12 +34,39 @@ def failing_fetch(chain_hash, round_number):
     raise RuntimeError("つながりません")
 
 
+class FakeClock:
+    """drand から取得できなかった時間を測る時計の代わり。seconds を変えて、時間を進める"""
+    seconds = 0.0
+
+    def __call__(self):
+        return self.seconds
+
+
 @pytest.fixture
-def run(conn):
-    """テストのトランザクションの中で fill_rand_sources を動かす"""
+def clock():
+    return FakeClock()
+
+
+@pytest.fixture
+def run(conn, clock):
+    """テストのトランザクションの中で fill_rand_sources を動かす。drand から取得できないことの記録のための状態は、
+    テストごとに新しくする（ほかのテストで取得できなかったことを、引き継がない）"""
+    status = jobs.DrandStatus(clock=clock)
+
     def run(fetch, demo_mode=False):
-        fill_rand_sources(begin=lambda: nullcontext(conn), fetch=fetch, demo_mode=demo_mode)
+        fill_rand_sources(begin=lambda: nullcontext(conn), fetch=fetch, demo_mode=demo_mode, status=status)
     return run
+
+
+@pytest.fixture
+def logs(conn):
+    """このテストで書いた記録（log）の、種類と説明と、管理者・対象のユーザー"""
+    start = conn.execute(text("SELECT coalesce(max(id), 0) FROM log")).scalar()
+
+    def written():
+        return conn.execute(text("SELECT event_name, details, admin_id, user_id FROM log WHERE id > :start ORDER BY id"),
+                            {"start": start}).all()
+    return written
 
 
 @pytest.fixture
@@ -172,7 +199,76 @@ def test_failure_leaves_the_source_empty_to_retry_later(conn, run, source, caplo
     assert f"drand のラウンド {REAL['round']} の乱数を取得できませんでした" in caplog.text
 
 
+# --- drand から取得できないことの記録 ---
+
+def test_drand_failure_is_logged_once_until_it_works_again(conn, run, source, clock, logs):
+    """30 秒ごとに試すたびには書かない。取得できなくなったときと、また取得できたときに 1 件ずつ"""
+    source_id = source()
+    run(failing_fetch)
+    run(failing_fetch)
+    [down] = logs()
+    assert (down.event_name, down.admin_id, down.user_id) == ("drand_unreachable", None, None)
+    assert f"ラウンド {REAL['round']}" in down.details and "つながりません" in down.details
+    clock.seconds += 5 * 60 + 10
+    run(fake_drand(REAL))
+    assert row(conn, source_id).randomness == REAL["randomness"]
+    assert [(log.event_name, log.details) for log in logs()[1:]] == [
+        ("drand_recovered", "drand から乱数を取得できるようになりました（取得できなかった時間: 約 5 分）")]
+    # また取得できなくなったら、もう一度書く
+    source(round_number=REAL["round"] + 1)
+    run(failing_fetch)
+    assert [log.event_name for log in logs()] == ["drand_unreachable", "drand_recovered", "drand_unreachable"]
+
+
+def test_short_failure_is_logged_as_under_a_minute(conn, run, source, clock, logs):
+    source()
+    run(failing_fetch)
+    clock.seconds += 40
+    run(fake_drand(REAL))
+    assert logs()[-1].details == "drand から乱数を取得できるようになりました（取得できなかった時間: 1 分未満）"
+
+
+def test_failure_right_after_the_round_is_published_is_not_logged(conn, run, source, caplog, logs):
+    """公開の直後は、drand のサーバーにまだ届いていないことがある。次の回には取得できるので、記録には書かない"""
+    now = conn.execute(text("SELECT app_now()")).scalar()
+    source(avail_dt=now - jobs.DRAND_GRACE + timedelta(seconds=10))
+    run(failing_fetch)
+    assert logs() == []
+    assert "取得できませんでした" in caplog.text  # ターミナルには出す
+    # 公開から時間がたっても取得できなければ、書く
+    source(round_number=REAL["round"] + 1, avail_dt=now - jobs.DRAND_GRACE)
+    run(failing_fetch)
+    assert [log.event_name for log in logs()] == ["drand_unreachable"]
+
+
+def test_success_without_a_failure_is_not_logged(conn, run, source, logs):
+    source()
+    run(fake_drand(REAL))
+    assert logs() == []
+
+
 # --- デモモード ---
+
+def test_demo_mode_logs_each_stand_in_and_what_it_is_for(conn, run, source, logs):
+    """デモモードでは「取得できない」とは書かず、デモ用の乱数を入れた行ごとに書く（デモ用の時計を進めると、よく起きるため）"""
+    source(used_by="raffle")
+    source(round_number=REAL["round"] + 1, used_by="period")
+    run(failing_fetch, demo_mode=True)
+    stand_ins = logs()
+    assert [(log.event_name, log.admin_id, log.user_id) for log in stand_ins] == [("demo_randomness", None, None)] * 2
+    assert stand_ins[0].details == (f"drand からラウンド {REAL['round']} の乱数を取得できなかったので、デモ用の乱数を入れました"
+                                    "（unit-乱数 の抽選 1 に使います）。drand の値ではないので、確かめられません（つながりません）")
+    assert "（unit-乱数 の強制割り当て に使います）" in stand_ins[1].details
+    # 一度入れたら、もう取得しないので、書かない
+    run(failing_fetch, demo_mode=True)
+    assert len(logs()) == 2
+
+
+def test_demo_mode_with_drand_working_logs_nothing(conn, run, source, logs):
+    source()
+    run(fake_drand(REAL), demo_mode=True)
+    assert logs() == []
+
 
 def test_demo_mode_uses_a_stand_in_when_drand_fails(conn, run, source):
     first, second = source(), source(round_number=REAL["round"] + 1)

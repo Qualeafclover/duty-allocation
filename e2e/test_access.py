@@ -95,7 +95,7 @@ def test_regular_user_cannot_call_admin_apis(driver, db, make_user, make_task):
 
 def test_logged_out_browser_cannot_call_apis(driver):
     driver.get(BASE_URL)
-    for method, path in [("GET", "/api/me"), ("GET", "/api/users"), ("GET", "/api/tasks")]:
+    for method, path in [("GET", "/api/me"), ("GET", "/api/users"), ("GET", "/api/tasks"), ("GET", "/api/logs")]:
         assert api(driver, method, path) == 401, path
     assert api(driver, "POST", "/api/users/1/points", {"points": 1}) == 401
 

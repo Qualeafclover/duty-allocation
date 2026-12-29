@@ -20,6 +20,7 @@
       <button class="nav-item" data-page="results"><span class="nav-icon">◎</span>抽選の結果</button>
       <button class="nav-item" data-page="forced"><span class="nav-icon">◈</span>強制割り当ての結果</button>
       <button class="nav-item" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</button>
+      <button class="nav-item" data-page="logs"><span class="nav-icon">✎</span>記録</button>
       <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
       <button class="nav-item" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</button>
@@ -136,6 +137,13 @@
         </div>
       </section>
 
+      <section class="page" id="page-logs">
+        <div class="page-heading">
+          <div><p class="eyebrow">LOG</p><h1>記録</h1><p class="subheading">管理者の操作（ポイントの調整、アカウントや任務の種類の作成と有効・無効）と、drand の乱数を取得できなかったことなどの記録です。一般ユーザーも同じ内容を見られます。</p></div>
+        </div>
+        <div id="logs"></div>
+      </section>
+
       <section class="page" id="page-settings">
         <div class="page-heading">
           <div><p class="eyebrow">SETTINGS</p><h1>詳細設定</h1><p class="subheading">システム全体のルールを変更します。変更はすべてのユーザーにすぐ反映されます。</p></div>
@@ -224,6 +232,7 @@
   <script src="/timeline.js"></script>
   <script src="/schedule.js"></script>
   <script src="/results.js"></script>
+  <script src="/logs.js"></script>
   <script src="/applications.js"></script>
   <script src="/admin.js"></script>
 </body>

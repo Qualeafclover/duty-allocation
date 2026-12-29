@@ -23,6 +23,7 @@
             <a class="nav-item" href="#results" data-page="results"><span class="nav-icon">◎</span>抽選の結果</a>
             <a class="nav-item" href="#forced" data-page="forced"><span class="nav-icon">◈</span>強制割り当ての結果</a>
             <a class="nav-item" href="#timeline" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</a>
+            <a class="nav-item" href="#logs" data-page="logs"><span class="nav-icon">✎</span>記録</a>
             <a class="nav-item" href="#account" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</a>
 
             <div class="sidebar-bottom">
@@ -208,6 +209,17 @@
                 </div>
             </section>
 
+            <section class="page" id="page-logs">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">LOG</p>
+                        <h1>記録</h1>
+                        <p class="subheading">管理者の操作（ポイントの調整、アカウントや任務の種類の作成と有効・無効）と、drand の乱数を取得できなかったことなどの記録です。ログインしている人なら誰でも、同じ内容を見られます。</p>
+                    </div>
+                </div>
+                <div id="logs"></div>
+            </section>
+
             <section class="page" id="page-account">
                 <div class="page-heading">
                     <div>
@@ -235,6 +247,7 @@
     <script src="/timeline.js"></script>
     <script src="/applications.js"></script>
     <script src="/results.js"></script>
+    <script src="/logs.js"></script>
     <script>
         // 日時の関数（parseDateTime、formatDateTime、nowInJapan など）は /dates.js にある
 
@@ -422,6 +435,7 @@
                 });
             raffleResults = createRaffleResults(document.getElementById("raffle-results"), { meId: me.id });
             forcedResults = createForcedResults(document.getElementById("forced-results"), { meId: me.id });
+            logs = createLogs(document.getElementById("logs"));
 
             document.getElementById("content").hidden = false;
             const initial = pageFromHash();
@@ -447,11 +461,12 @@
         }
 
         // サイドバーのメニューと、上部のパンくずに出す名前
-        const PAGES = { home: "マイページ", calendar: "非番日時登録", apply: "任務の応募", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", account: "アカウント設定" };
+        const PAGES = { home: "マイページ", calendar: "非番日時登録", apply: "任務の応募", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", logs: "記録", account: "アカウント設定" };
         let unavailableTimeline = null;  // ログインを確認してから作る
         let taskApplications = null;
         let raffleResults = null;
         let forcedResults = null;
+        let logs = null;
 
         // アドレスの #ページ名（#results=12 なら、抽選の結果のページで抽選 12 を開く）。知らないページなら null
         function pageFromHash() {
@@ -480,6 +495,7 @@
             // 開いている間に結果が出ることがあるので、開くたびに読み込み直す
             if (pageName === "results") raffleResults?.open(argument);
             if (pageName === "forced") forcedResults?.open(argument);
+            if (pageName === "logs") logs?.open();
         }
 
         // 「抽選の結果を見る」のリンク（#results=12）などで、アドレスが変わったとき

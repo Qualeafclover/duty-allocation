@@ -31,7 +31,7 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", logs: "記録", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
 // 引数は、抽選の結果のページで開く抽選の ID、強制割り当ての結果のページで開く期間の ID（省くと、選んでいたもの）
@@ -46,6 +46,8 @@ function showPage(page, argument) {
     // 開いている間に結果が出ることがあるので、開くたびに読み込み直す
     if (page === "results") raffleResults.open(argument);
     if (page === "forced") forcedResults.open(argument);
+    // 開いている間に記録が増えるので、開くたびに読み込み直す
+    if (page === "logs") logs.open();
     // 抽選の状態や、担当が決まった人数は変わるので、開くたびに読み込み直す
     if (page === "periods") refreshPeriods();
 }
@@ -65,6 +67,7 @@ window.addEventListener("hashchange", () => {
 const unavailableTimeline = createUnavailableTimeline($("unavailableTimeline"));
 const raffleResults = createRaffleResults($("raffleResults"));
 const forcedResults = createForcedResults($("forcedResults"));
+const logs = createLogs($("logs"));
 
 // 「有効」「無効」の表示
 function statusCell(isActive) {
@@ -611,8 +614,6 @@ $("modalForm").addEventListener("submit", async (event) => {
         values[key] = toDateTimeValue(key === "end_dt" ? endForSaving(date, time) : parseDateTime(`${date}T${time}:00`));
         delete values[`${key}_date`]; delete values[`${key}_time`];
     }
-    // 理由はまだ保存しないので、サーバーには送らない（記録機能を作るときに送るようにする）
-    delete values.reason;
     // 送信中に別のモーダルが開かれても変わらないよう、先に決めておく
     const [path, message] = {
         user: () => ["/api/users", "ユーザーを登録しました"],

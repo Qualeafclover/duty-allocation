@@ -11,7 +11,9 @@ import json
 import logging
 import secrets
 import threading
+import time
 import urllib.request
+from datetime import timedelta
 
 from py_ecc.bls import G2Basic
 from sqlalchemy import text
@@ -21,6 +23,7 @@ from app.completion import MAX_POINTS, complete_finished_tasks
 from app.db import engine
 from app.draw import draw_raffle, due_raffles
 from app.forced import InputsChanged, SolveError, decide, due_periods, prepare, save
+from app.routers.logs import log_demo_randomness, log_drand_recovered, log_drand_unreachable
 from app.routers.periods import DRAND_CHAIN
 
 # Uvicorn と同じ形式でターミナルに出すため、Uvicorn のロガーを使う
@@ -92,7 +95,7 @@ def due_rand_sources(conn):
     まだ終わっていない抽選（drawn_dt が NULL）か期間（forced_dt が NULL）が使うものだけ。
     default チェーン以外の行（テストで入れた行など）は、公開鍵が分からないので飛ばす"""
     return conn.execute(text(
-        "SELECT s.id, s.round_number FROM rand_source s "
+        "SELECT s.id, s.round_number, s.avail_dt FROM rand_source s "
         "WHERE s.randomness IS NULL AND s.avail_dt <= app_now() AND s.chain_hash = :chain "
         "AND (EXISTS (SELECT 1 FROM raffle f WHERE f.rand_source_id = s.id AND f.drawn_dt IS NULL) "
         "     OR EXISTS (SELECT 1 FROM period p WHERE p.rand_source_id = s.id AND p.forced_dt IS NULL)) "
@@ -109,16 +112,57 @@ def save_rand_source(conn, source_id, values, is_demo):
     ), {**values, "id": source_id, "is_demo": is_demo}).rowcount == 1
 
 
-def fill_rand_sources(begin=engine.begin, fetch=fetch_beacon, demo_mode=demo.ENABLED):
+def used_for(conn, source_id):
+    """その rand_source の乱数を使う抽選・期間の説明（例: 12月第2週 の抽選 2）。記録に書く"""
+    names = conn.execute(text(
+        "SELECT p.name || ' の抽選 ' || (SELECT count(*) FROM raffle e "
+        "  WHERE e.period_id = f.period_id AND e.start_dt <= f.start_dt) "
+        "FROM raffle f JOIN period p ON p.id = f.period_id WHERE f.rand_source_id = :id "
+        "UNION ALL SELECT name || ' の強制割り当て' FROM period WHERE rand_source_id = :id"
+    ), {"id": source_id}).scalars().all()
+    return "、".join(names)
+
+
+# 公開されてから、この時間がたっても取得できないときだけ、「取得できない」と記録する。
+# 公開の直後は、drand のサーバーにまだ届いていないことがあり、次の回（30 秒後）には取得できるため
+DRAND_GRACE = timedelta(minutes=1)
+
+
+class DrandStatus:
+    """drand から乱数を取得できないことを、記録（log）に 1 回だけ残すための状態（デモモードではないとき）。
+    取得できなくなったときと、また取得できるようになったときに 1 件ずつ書く（30 秒ごとに試すたびには書かない）。
+    サーバーの中だけで覚えているので、取得できないまま起動し直すと、もう一度「取得できない」と書く"""
+
+    def __init__(self, clock=time.monotonic):
+        self.clock = clock  # 取得できなかった時間を測る時計（秒）。テストでは、進め方を決められる時計を渡す
+        self.down_since = None  # 取得できなくなった時刻。取得できているなら None
+
+    def failed(self, conn, round_number, error):
+        if self.down_since is None:
+            log_drand_unreachable(conn, round_number, error)
+            self.down_since = self.clock()
+
+    def succeeded(self, conn):
+        if self.down_since is not None:
+            log_drand_recovered(conn, int((self.clock() - self.down_since) // 60))
+            self.down_since = None
+
+
+drand_status = DrandStatus()
+
+
+def fill_rand_sources(begin=engine.begin, fetch=fetch_beacon, demo_mode=demo.ENABLED, status=drand_status):
     """時間が来た rand_source の行に、drand の乱数を取得して入れる。1 行ずつ、取得 → 確かめる → 保存。
     - 取得できない・確かめられないとき: ふだんは空のままにして、次の回にもう一度試す。
-      デモモードなら、デモ用の乱数を入れる（一度入れたら、drand の値に置き換えない）
+      公開されてから DRAND_GRACE たっても取得できなければ、記録に残す（取得できるようになったときも。status）。
+      デモモードなら、デモ用の乱数を入れて、記録に残す（一度入れたら、drand の値に置き換えない）
     - drand への問い合わせは、データベースのトランザクションの外で行う（遅くても、ほかの処理を止めない）
 
-    begin はトランザクションを開く関数、fetch は drand から取得する関数。
-    テストでは、テストのトランザクションと、通信しない関数を渡す"""
+    begin はトランザクションを開く関数、fetch は drand から取得する関数、status は記録のための状態（DrandStatus）。
+    テストでは、テストのトランザクションと、通信しない関数と、新しい状態を渡す"""
     with begin() as conn:
         rows = due_rand_sources(conn)
+        now = conn.execute(text("SELECT app_now()")).scalar()
     for row in rows:
         try:
             values, is_demo, reason = check_beacon(fetch(DRAND_CHAIN, row.round_number), row.round_number), False, None
@@ -126,10 +170,17 @@ def fill_rand_sources(begin=engine.begin, fetch=fetch_beacon, demo_mode=demo.ENA
             if not demo_mode:
                 logger.warning(f"drand のラウンド {row.round_number} の乱数を取得できませんでした。"
                                f"{JOB_INTERVAL} 秒後にもう一度試します（{error}）")
+                if row.avail_dt <= now - DRAND_GRACE:
+                    with begin() as conn:
+                        status.failed(conn, row.round_number, error)
                 continue
             values, is_demo, reason = demo_values(), True, error
         with begin() as conn:
             saved = save_rand_source(conn, row.id, values, is_demo)
+            if not is_demo:
+                status.succeeded(conn)
+            elif saved:
+                log_demo_randomness(conn, row.round_number, used_for(conn, row.id), reason)
         if saved and is_demo:
             logger.info(f"drand のラウンド {row.round_number} の乱数を取得できなかったので、デモ用の乱数を入れました（{reason}）")
         elif saved:

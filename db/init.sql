@@ -195,14 +195,20 @@ CREATE TABLE unavailable (
     details TEXT
 );
 
--- 記録（未実装）。ユーザーと管理者が見るためのもので、抽選などの処理には使わない。
--- ポイント調整の理由なども、ここに保存する予定
+-- 記録。管理者の操作（ポイントの調整など）や、drand から乱数を取得できないことなどを残す（backend/app/routers/logs.py）。
+-- ユーザーと管理者が見るためのもので、抽選などの処理には使わない。ログインしている人なら誰でも、reveal_dt のあとに見られる
 CREATE TABLE log (
     id SERIAL PRIMARY KEY,
+    -- 何の記録か（例: points_adjusted）。一覧は docs/database.md の「記録」
     event_name TEXT NOT NULL,
     log_dt TIMESTAMP NOT NULL DEFAULT app_now(),
-    -- この日時から公開する（予定）
-    reveal_dt TIMESTAMP,
+    -- この日時から公開する。あとまで伏せておく記録のため。今は、どの記録も記録した日時（log_dt と同じ）
+    reveal_dt TIMESTAMP NOT NULL DEFAULT app_now(),
+    -- 操作した管理者（マスター管理者も）。サーバーが自動でしたことなら NULL
+    admin_id INTEGER REFERENCES users(id),
+    -- 記録の対象のユーザー（ポイントを調整した人、作った・無効にしたアカウントなど。管理者のアカウントのこともある）。いなければ NULL
+    user_id INTEGER REFERENCES users(id),
+    -- 画面に出す説明。名前などは、記録したときのもの
     details TEXT
 );
 

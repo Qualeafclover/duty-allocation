@@ -11,12 +11,14 @@ from sqlalchemy import text
 from app import jobs
 from app.db import engine
 from app.routers import (
-    account, admins, applications, demo_clock, periods, points, results, settings, tasks, timeline, unavailable, users,
+    account, admins, applications, demo_clock, logs, periods, points, results, settings, tasks, timeline, unavailable,
+    users,
 )
 from app import demo
 from app.seed import seed
 
-ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods, applications, results, points]
+ROUTERS = [account, users, tasks, unavailable, timeline, settings, admins, periods, applications, results, points,
+           logs]
 # デモ用の時計は、デモモード（`make up DEMO=1`）のときだけ API を作る
 if demo.ENABLED:
     ROUTERS.append(demo_clock)
@@ -35,7 +37,7 @@ def check_schema(conn):
     ).scalar()
     has_columns = conn.execute(
         text(
-            "SELECT count(*) = 14 FROM information_schema.columns "
+            "SELECT count(*) = 16 FROM information_schema.columns "
             "WHERE (table_name = 'users' AND column_name IN ('role', 'is_active', 'last_login_dt')) "
             "   OR (table_name = 'sessions' AND column_name = 'previous_login_dt') "
             "   OR (table_name = 'task_type' AND column_name = 'is_active') "
@@ -43,7 +45,8 @@ def check_schema(conn):
             "   OR (table_name = 'assignment' AND column_name IN ('raffle_id', 'withdrawn_dt')) "
             "   OR (table_name = 'period' AND column_name IN ('rand_source_id', 'forced_dt')) "
             "   OR (table_name = 'raffle' AND column_name = 'drawn_dt') "
-            "   OR (table_name = 'rand_source' AND column_name IN ('previous_signature', 'is_demo'))"
+            "   OR (table_name = 'rand_source' AND column_name IN ('previous_signature', 'is_demo')) "
+            "   OR (table_name = 'log' AND column_name IN ('admin_id', 'user_id'))"
         )
     ).scalar()
     # 日時の列はタイムゾーンなし（TIMESTAMP）。TIMESTAMPTZ が残っていれば古いスキーマ
