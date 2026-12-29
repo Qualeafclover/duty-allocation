@@ -39,6 +39,18 @@ def log_row(driver, wait, log_id):
     return wait.until(EC.visibility_of_element_located((By.CSS_SELECTOR, f'#logs tr[data-log-id="{log_id}"]')))
 
 
+def check_page(driver, wait, logs, labels):
+    """「記録」のページを開き、logs（古い順）が、新しい順に、種類の表示名（labels）とデータベースと同じ説明で出ているか確かめる"""
+    show_page(driver, wait, "logs")
+    for log, label in zip(logs, labels, strict=True):
+        row = log_row(driver, wait, log["id"])
+        assert row.find_element(By.CLASS_NAME, "log-event").text == label
+        assert row.find_element(By.CLASS_NAME, "log-details").text == log["details"]
+    ids = {log["id"] for log in logs}
+    shown = [int(row.get_attribute("data-log-id")) for row in driver.find_elements(By.CSS_SELECTOR, "#logs tbody tr")]
+    assert [log_id for log_id in shown if log_id in ids] == [log["id"] for log in reversed(logs)]
+
+
 def test_points_adjustment_is_logged_with_the_reason_and_everyone_can_read_it(driver, db, make_user, start):
     login_id, reader = make_user(), make_user()
     wait = open_admin(driver)
@@ -101,6 +113,7 @@ def test_account_creation_and_activation_are_logged(driver, db, start):
         ("account_deactivated", user_id, f"管理者（admin）が、{account}を無効にしました"),
         ("account_activated", user_id, f"管理者（admin）が、{account}を有効にしました"),
     ]
+    check_page(driver, wait, logs, ["アカウントの作成", "アカウントを無効に", "アカウントを有効に"])
 
 
 def test_task_type_changes_are_logged(driver, db, start):
@@ -118,6 +131,7 @@ def test_task_type_changes_are_logged(driver, db, start):
         ("task_type_deactivated", None, f"管理者（admin）が、任務の種類「{name}」を無効にしました"),
         ("task_type_activated", None, f"管理者（admin）が、任務の種類「{name}」を有効にしました"),
     ]
+    check_page(driver, wait, logs, ["任務の種類の作成", "任務の種類を無効に", "任務の種類を有効に"])
 
 
 def test_admin_account_changes_by_the_master_are_logged(driver, db, make_user, start):
@@ -136,6 +150,8 @@ def test_admin_account_changes_by_the_master_are_logged(driver, db, make_user, s
         ("account_created", account_id(db, master), account_id(db, login_id), f"{master_name}が、{account}を作りました"),
         ("account_deactivated", account_id(db, master), account_id(db, login_id), f"{master_name}が、{account}を無効にしました"),
     ]
+    # マスター管理者の画面（admin.html）にも「記録」のページがある
+    check_page(driver, wait, logs, ["アカウントの作成", "アカウントを無効に"])
 
 
 @pytest.fixture
