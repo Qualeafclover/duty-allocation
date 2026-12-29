@@ -4,6 +4,7 @@
 // mine を渡すと、そこに「自分の応募と担当」（抽選の結果も含む）を表示する。終わった任務は、
 // showFinished（チェックボックス）がオンのときだけ出す。
 // upcoming を渡すと、そこに「これからの抽選・期間」（まだ応募できない）を、期間ごとに表示する。
+// allowWithdrawal は、管理者の「詳細設定」で辞退を受け付けているか（満員の任務の説明を変える）。
 // dates.js を先に読み込んでおくこと
 
 // 「自分の応募と担当」の状態（サーバーの application_state）→ 画面に出す名前と、バッジの色
@@ -13,11 +14,41 @@ const APPLICATION_STATES = {
     selected: ["当選", "won"],
     assigned: ["割り当て", "won"],
     rejected: ["落選", "lost"],
+    // 時間が重なるほかの任務の担当が決まったので、この応募は抽選から外れた
+    disqualified: ["対象外", "excluded"],
     completed: ["完了", "completed"],
     withdrawn: ["辞退", "lost"],
 };
 
-function createTaskApplications(root, { mine, showFinished, upcoming, onChange } = {}) {
+// 任務の「人数」の列（マイページの「任務の応募」と、管理者画面の「期間の管理」で同じものを出す）。
+// 前の抽選などで担当がもう決まった人（held）がいれば、残りの人数を出す。必要な人数に届いていれば「満員」。
+// 満員でも応募はできる（受付中に辞退する人がいれば、当選することがある）。
+// allowWithdrawal は、管理者の「詳細設定」で辞退を受け付けているか（満員の説明を変える）
+function taskPeopleCell(taskSet, allowWithdrawal = true) {
+    const td = document.createElement("td");
+    td.className = "application-people";
+    const remaining = taskSet.manpower_need - taskSet.held;
+    if (taskSet.held === 0) {
+        td.textContent = `${taskSet.manpower_need} 人`;
+        return td;
+    }
+    const main = document.createElement("span");
+    const note = document.createElement("small");
+    if (remaining > 0) {
+        main.textContent = `残り ${remaining} 人`;
+        note.textContent = `必要な人数 ${taskSet.manpower_need} 人のうち ${taskSet.held} 人決定`;
+    } else {
+        td.classList.add("full");
+        main.textContent = "今は満員";
+        note.textContent = allowWithdrawal
+            ? `必要な人数 ${taskSet.manpower_need} 人が決まっています。辞退する人がいれば、当選することがあります`
+            : `必要な人数 ${taskSet.manpower_need} 人が決まっています。今は辞退を受け付けていないので、空きは出ません`;
+    }
+    td.append(main, note);
+    return td;
+}
+
+function createTaskApplications(root, { mine, showFinished, upcoming, allowWithdrawal = true, onChange } = {}) {
     const message = document.createElement("p");
     message.className = "form-message";
     message.setAttribute("role", "status");
@@ -120,7 +151,9 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
         const name = document.createElement("h2");
         name.textContent = raffle.period_name;
         const range = document.createElement("p");
-        range.textContent = `抽選の受付: ${formatRange(raffle)}（終了日時を過ぎると応募・取り消しはできません）`;
+        range.textContent = raffle.waiting_for_previous
+            ? `抽選の受付: ${formatRange(raffle)}。前の抽選の結果を待っています（結果が出たら応募できます）`
+            : `抽選の受付: ${formatRange(raffle)}（終了日時を過ぎると応募・取り消しはできません）`;
         title.append(name, range);
         head.append(title);
         card.append(head);
@@ -142,7 +175,7 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
     // 任務の表。addAction を渡すと、右端に「応募」の列を足す（addAction は行に列を足す関数）
     function taskTable(taskSets, addAction) {
         const table = document.createElement("table");
-        table.innerHTML = "<thead><tr><th>任務</th><th>日時</th><th>ポイント</th><th>必要な人数</th>"
+        table.innerHTML = "<thead><tr><th>任務</th><th>日時</th><th>ポイント</th><th>人数</th>"
             + (addAction ? "<th class=\"align-right\">応募</th>" : "") + "</tr></thead>";
         const body = document.createElement("tbody");
         for (const taskSet of taskSets) {
@@ -152,7 +185,7 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
                 cell(taskSet.task_name, "application-task"),
                 cell(formatRange(taskSet)),
                 cell(`${taskSet.points} pt`, "points"),
-                cell(`${taskSet.manpower_need} 人`),
+                taskPeopleCell(taskSet, allowWithdrawal),
             );
             addAction?.(row, taskSet);
             body.append(row);
@@ -204,6 +237,40 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
         return card;
     }
 
+    // 当選した任務の「辞退する」と、辞退の「取り消す」のボタン。できるかどうかと締め切りは、サーバーが決める
+    // （withdraw_until・undo_until。同じ期間の抽選の受付の終了日時）
+    function withdrawalActions(application) {
+        const url = `/api/me/applications/${application.id}/withdrawal`;
+        const label = `「${application.task_name}」（${formatRange(application)}）`;
+        const until = application.withdraw_until || application.undo_until;
+        if (!until) return [];
+        const deadline = formatDateTime(parseDateTime(until));
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "secondary-btn";
+        const note = document.createElement("small");
+        note.className = "withdrawal-note";
+        if (application.withdraw_until) {
+            button.textContent = "辞退する";
+            button.addEventListener("click", () => {
+                if (!confirm(`${label}を辞退しますか？\n空いた枠は、受付中の抽選でほかの人が当選することがあります。\n`
+                    + `${deadline} までなら、辞退を取り消せます。`)) return;
+                button.disabled = true;
+                send(url, { method: "POST" }, `${label}を辞退しました。${deadline} までなら取り消せます。`,
+                    "辞退できませんでした。");
+            });
+            note.textContent = `${deadline} まで\n辞退できます`;
+        } else {
+            button.textContent = "辞退を取り消す";
+            button.addEventListener("click", () => {
+                button.disabled = true;
+                send(url, { method: "DELETE" }, `${label}の辞退を取り消しました。`, "辞退を取り消せませんでした。");
+            });
+            note.textContent = `${deadline} まで\n取り消せます`;
+        }
+        return [button, note];
+    }
+
     // 自分の応募と担当。終わった任務は「終わった任務も表示」がオンのときだけ出す
     function renderMine() {
         if (!mine) return;
@@ -230,14 +297,32 @@ function createTaskApplications(root, { mine, showFinished, upcoming, onChange }
                 ? "期間終了後の割り当て"
                 : `抽選の受付: ${formatRange({ start_dt: application.raffle_start_dt, end_dt: application.raffle_end_dt })}`;
             raffle.append(detail);
+            if (application.raffle_drawn) {
+                // 結果が出た抽選は、全員のくじと結果を「抽選の結果」のページで見られる
+                const link = document.createElement("a");
+                link.className = "results-link";
+                link.href = `#results=${application.raffle_id}`;
+                link.textContent = "抽選の結果を見る";
+                raffle.append(link);
+            } else if (application.raffle_id === null) {
+                // 強制割り当ては、どう決めたかを「強制割り当ての結果」のページで見られる
+                const link = document.createElement("a");
+                link.className = "results-link forced-link";
+                link.href = `#forced=${application.period_id}`;
+                link.textContent = "強制割り当ての結果を見る";
+                raffle.append(link);
+            }
             const [label, color] = APPLICATION_STATES[application.state];
             const state = document.createElement("td");
-            state.className = "align-right";
+            state.className = "application-action";
             const badge = document.createElement("span");
             badge.className = `status-badge ${color}`;
             badge.dataset.state = application.state;
             badge.textContent = label;
-            state.append(badge);
+            if (application.state === "disqualified") {
+                badge.title = "時間が重なるほかの任務の担当が決まったので、この応募は抽選から外れました";
+            }
+            state.append(badge, ...withdrawalActions(application));
             row.append(
                 cell(application.task_name, "application-task"),
                 cell(formatRange(application)),

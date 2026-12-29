@@ -17,6 +17,8 @@
       <button class="nav-item" data-page="users"><span class="nav-icon">♙</span>ユーザー管理</button>
       <button class="nav-item" data-page="tasks"><span class="nav-icon">☷</span>任務種類の管理</button>
       <button class="nav-item" data-page="periods"><span class="nav-icon">◷</span>期間の管理</button>
+      <button class="nav-item" data-page="results"><span class="nav-icon">◎</span>抽選の結果</button>
+      <button class="nav-item" data-page="forced"><span class="nav-icon">◈</span>強制割り当ての結果</button>
       <button class="nav-item" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</button>
       <button class="nav-item" data-page="settings"><span class="nav-icon">⚙</span>詳細設定</button>
       <button class="nav-item" data-page="admins" hidden><span class="nav-icon">♔</span>管理者の管理</button>
@@ -99,13 +101,29 @@
           <div class="table-toolbar"><div><h2>スケジュール</h2><p>申し込み期間・抽選の受付期間・任務の日時と、同時に必要な人数です。</p></div></div>
           <div class="period-schedule" id="periodSchedule"></div>
           <div class="table-toolbar"><div><h2>抽選</h2><p>受付の終了後に公開される drand の乱数で、当選者を決めます。使う乱数は登録したときに自動で決まります。</p></div><button class="primary-btn" id="addRaffleBtn">＋ 抽選を追加</button></div>
-          <div class="table-scroll"><table><thead><tr><th>受付期間</th><th>drand のラウンド</th><th>乱数の公開日時</th></tr></thead><tbody id="raffleTableBody"></tbody></table></div>
-          <div class="empty-state hidden" id="raffleEmpty"><div>◷</div><strong>抽選がありません</strong><p>抽選では、応募した人の中から当選者を決めます。期間終了後、すべての任務は可能な限りポイントの少ない人へ割り当てます。</p></div>
-          <div class="table-toolbar"><div><h2>任務</h2><p>期間が終わったあとに行う任務です。</p></div><button class="primary-btn" id="addTaskSetBtn">＋ 任務を追加</button></div>
-          <div class="table-scroll"><table><thead><tr><th>任務</th><th>日時</th><th>必要な人数</th><th class="align-right">操作</th></tr></thead><tbody id="taskSetTableBody"></tbody></table></div>
+          <div class="table-scroll"><table><thead><tr><th>受付期間</th><th>drand のラウンド</th><th>乱数の公開日時</th><th>結果</th></tr></thead><tbody id="raffleTableBody"></tbody></table></div>
+          <div class="empty-state hidden" id="raffleEmpty"><div>◷</div><strong>抽選がありません</strong><p>抽選では、応募した人の中から当選者を決めます。期間終了後、すべての任務は可能な限りポイントが平らになるように割り当てます。</p></div>
+          <div class="table-toolbar"><div><h2>強制割り当て</h2><p>期間が終わり、抽選の結果がすべて出たら、埋まらなかった枠を、ポイントが平らになるように割り当てます。</p></div></div>
+          <p class="period-forced" id="periodForced"></p>
+          <div class="table-toolbar"><div><h2>任務</h2><p>期間が終わったあとに行う任務です。「人数」は、一般ユーザーの「任務の応募」と同じく、担当が決まった人がいれば残りの人数を出します（辞退した人は数えません）。</p></div><button class="primary-btn" id="addTaskSetBtn">＋ 任務を追加</button></div>
+          <div class="table-scroll"><table><thead><tr><th>任務</th><th>日時</th><th>人数</th><th class="align-right">操作</th></tr></thead><tbody id="taskSetTableBody"></tbody></table></div>
           <div class="empty-state hidden" id="taskSetEmpty"><div>☷</div><strong>任務がありません</strong><p>この期間で申し込みを受け付ける任務を登録してください。</p></div>
         </div>
         <div class="notice"><span>ⓘ</span><div><strong>登録した期間・抽選は、変更も削除もできません</strong><p>登録する前に、日時をよく確かめてください。日時はすべて日本時間で、終了日時ちょうどは含みません（9:00〜12:00 と 12:00〜15:00 は重なりません）。期間は、これから始まるものだけ登録できます。期間が始まると、その期間の抽選と任務は追加できなくなるので、始まる前にすべて登録してください。任務だけは、期間が始まる前なら削除できます。</p></div></div>
+      </section>
+
+      <section class="page" id="page-results">
+        <div class="page-heading">
+          <div><p class="eyebrow">RESULTS</p><h1>抽選の結果</h1><p class="subheading">結果が出た抽選の、応募した人全員のくじと結果です。一般ユーザーも同じ内容を見られます。</p></div>
+        </div>
+        <div id="raffleResults"></div>
+      </section>
+
+      <section class="page" id="page-forced">
+        <div class="page-heading">
+          <div><p class="eyebrow">FORCED ASSIGNMENT</p><h1>強制割り当ての結果</h1><p class="subheading">期間が終わったあと、抽選で埋まらなかった枠を割り当てた結果です。埋まらなかった枠も、ここで分かります。一般ユーザーも同じ内容を見られます。</p></div>
+        </div>
+        <div id="forcedResults"></div>
       </section>
 
       <section class="page" id="page-timeline">
@@ -137,6 +155,11 @@
             <label class="setting-row">
               <input type="checkbox" name="reject_overlapping_application">
               <span><strong>時間が重なる任務への応募を拒否する</strong><small>応募中の任務と時間が重なるほかの任務には、応募できません（同じ任務に、次の抽選で応募し直すことはできます）。オフにしても、担当が決まっている任務や、自分の非番の日時と重なる任務には応募できません。</small></span>
+            </label>
+            <h3 class="settings-group">任務の辞退のルール</h3>
+            <label class="setting-row">
+              <input type="checkbox" name="allow_withdrawal">
+              <span><strong>当選した任務の辞退を受け付ける</strong><small>当選した任務は、同じ期間の抽選の受付中に辞退できます。空いた枠は、その抽選で埋めます。辞退した人は、その抽選の受付中なら辞退を取り消せます。オフにすると、新しい辞退は受け付けません（辞退した人の取り消しはできます）。</small></span>
             </label>
             <!-- 保存していない変更があるときだけ表示する -->
             <div class="settings-actions" id="settingsActions" hidden><span class="unsaved-note">保存していない変更があります</span><button class="primary-btn" type="submit" id="saveSettings">設定を保存</button></div>
@@ -200,6 +223,8 @@
   <script src="/demo_clock.js"></script>
   <script src="/timeline.js"></script>
   <script src="/schedule.js"></script>
+  <script src="/results.js"></script>
+  <script src="/applications.js"></script>
   <script src="/admin.js"></script>
 </body>
 </html>

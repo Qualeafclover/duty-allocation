@@ -20,6 +20,8 @@
             <a class="nav-item active" href="#home" data-page="home"><span class="nav-icon">⌂</span>マイページ</a>
             <a class="nav-item" href="#calendar" data-page="calendar"><span class="nav-icon">▦</span>非番日時登録</a>
             <a class="nav-item" href="#apply" data-page="apply"><span class="nav-icon">✓</span>任務の応募</a>
+            <a class="nav-item" href="#results" data-page="results"><span class="nav-icon">◎</span>抽選の結果</a>
+            <a class="nav-item" href="#forced" data-page="forced"><span class="nav-icon">◈</span>強制割り当ての結果</a>
             <a class="nav-item" href="#timeline" data-page="timeline"><span class="nav-icon">☰</span>非番タイムライン</a>
             <a class="nav-item" href="#account" data-page="account"><span class="nav-icon">⚿</span>アカウント設定</a>
 
@@ -55,7 +57,7 @@
                     <article class="stat-card">
                         <div class="stat-top"><span>あなたのポイント</span><span class="stat-icon blue">★</span></div>
                         <strong id="points"></strong>
-                        <small>現在のポイント</small>
+                        <small id="points-note">確定したポイント</small>
                     </article>
                     <article class="stat-card">
                         <div class="stat-top"><span>ユーザーID</span><span class="stat-icon purple">♙</span></div>
@@ -72,6 +74,21 @@
                         <strong class="stat-text" id="previous-login-dt"></strong>
                         <small>心当たりがないときは、パスワードを変更してください</small>
                     </article>
+                </div>
+
+                <div class="content-card points-breakdown">
+                    <div class="table-toolbar">
+                        <div>
+                            <h2>ポイントの内訳</h2>
+                            <p id="points-summary"></p>
+                        </div>
+                    </div>
+                    <h3 class="points-section-title">確定前のポイント</h3>
+                    <div id="pending-points"></div>
+                    <h3 class="points-section-title">確定したポイント</h3>
+                    <div id="confirmed-points"></div>
+                    <!-- 文と文のあいだに空白が入らないように、1 行で書く -->
+                    <p class="points-note">確定前のポイントは、抽選で当選した任務と、期間の終わりに割り当てられた任務のうち、辞退しておらず、まだ完了していないものです。任務の時間が終わると自動で完了になり、そのポイントが確定したポイントに加わります。確定したポイントの「そのほか」は、管理者の調整などです（記録していないので、確定したポイントから完了した任務のポイントを引いて出しています）。期間の終わりの強制割り当てでは、確定したポイントと確定前のポイントの合計で比べます。</p>
                 </div>
 
                 <div class="content-card">
@@ -144,7 +161,7 @@
                 </div>
                 <div class="content-card user-tools">
                     <div class="table-toolbar">
-                        <div><h2>自分の応募と担当</h2><p>応募した任務の抽選の結果と、担当が決まった任務を確認できます。「結果待ち」は、抽選の受付が終わり、結果が出るのを待っている応募です。</p></div>
+                        <div><h2>自分の応募と担当</h2><p id="my-application-rules"></p></div>
                         <label class="toggle"><input type="checkbox" id="show-finished-applications"> 終わった任務も表示</label>
                     </div>
                     <div id="my-applications"></div>
@@ -153,6 +170,28 @@
                     <div class="table-toolbar"><div><h2>これからの抽選・期間</h2><p>まだ応募できません。抽選の受付が始まると、上の「受付中の抽選」に表示されます。</p></div></div>
                     <div id="upcoming-applications"></div>
                 </div>
+            </section>
+
+            <section class="page" id="page-results">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">RESULTS</p>
+                        <h1>抽選の結果</h1>
+                        <p class="subheading">結果が出た抽選の、応募した人全員のくじと結果です。くじは誰でも計算し直して確かめられます。</p>
+                    </div>
+                </div>
+                <div id="raffle-results"></div>
+            </section>
+
+            <section class="page" id="page-forced">
+                <div class="page-heading">
+                    <div>
+                        <p class="eyebrow">FORCED ASSIGNMENT</p>
+                        <h1>強制割り当ての結果</h1>
+                        <p class="subheading">期間が終わったあと、抽選で埋まらなかった枠を、ポイントが平らになるように割り当てた結果です。全員のポイントの、割り当ての前とあとを見られます。</p>
+                    </div>
+                </div>
+                <div id="forced-results"></div>
             </section>
 
             <section class="page" id="page-timeline">
@@ -195,12 +234,14 @@
     <script src="/demo_clock.js"></script>
     <script src="/timeline.js"></script>
     <script src="/applications.js"></script>
+    <script src="/results.js"></script>
     <script>
         // 日時の関数（parseDateTime、formatDateTime、nowInJapan など）は /dates.js にある
 
         let unavailableEntries = [];
-        // 管理者の「詳細設定」のルール。読み込めなかったときは、厳しいほう（どちらも拒否）として表示する
-        let settings = { reject_past_unavailable: true, reject_overlapping_unavailable: true, reject_overlapping_application: true };
+        // 管理者の「詳細設定」のルール。読み込めなかったときは、厳しいほう（拒否する・受け付けない）として表示する
+        let settings = { reject_past_unavailable: true, reject_overlapping_unavailable: true, reject_overlapping_application: true,
+            allow_withdrawal: false };
         // 非番日時登録のカレンダーで表示している月。load() で、今の月（アプリの時刻）にする
         let calendarMonth;
 
@@ -231,6 +272,109 @@
             return item;
         }
 
+        // 「あなたのポイント」と「ポイントの内訳」（API は GET /api/me/points）。読み込めなければ、前の表示のまま
+        async function loadPoints() {
+            const response = await fetch("/api/me/points");
+            if (response.ok) renderPoints(await response.json());
+        }
+
+        function renderPoints(points) {
+            const pending = points.pending_points;
+            document.getElementById("points").textContent = `${points.task_points} pt`;
+            document.getElementById("points-note").textContent = pending
+                ? `確定したポイント。ほかに確定前 +${pending} pt（合計 ${points.total_points} pt）`
+                : "確定したポイント（確定前のポイントはありません）";
+            document.getElementById("points-summary").textContent =
+                `確定したポイント ${points.task_points} pt ＋ 確定前のポイント ${pending} pt ＝ 合計 ${points.total_points} pt`;
+
+            // 確定前のポイント: どの任務から来たか
+            document.getElementById("pending-points").replaceChildren(points.pending.length
+                ? pointsTable(points.pending, "確定前のポイントの合計", pending)
+                : emptyPoints("確定前のポイントはありません",
+                    "抽選で当選した任務や、期間の終わりに割り当てられた任務が、ここに表示されます。"));
+
+            // 確定したポイント: 完了した任務と、そのほか（管理者の調整など。記録していないので引き算で出す）
+            const line = document.createElement("p");
+            line.className = "points-line";
+            line.id = "confirmed-summary";
+            line.textContent = `完了した任務 ${points.completed_points} pt、そのほか（管理者の調整など）`
+                + `${formatPoints(points.other_points)} で、合わせて ${points.task_points} pt`;
+            if (!points.completed.length) {
+                document.getElementById("confirmed-points").replaceChildren(line, emptyPoints(
+                    "完了した任務はまだありません", "任務の時間が終わると、自動で完了になり、ここに表示されます。"));
+                return;
+            }
+            // 完了した任務は増え続けるので、初めは閉じておく
+            const details = document.createElement("details");
+            details.className = "completed-tasks";
+            const summary = document.createElement("summary");
+            summary.textContent = `完了した任務を見る（${points.completed.length} 件）`;
+            details.append(summary, pointsTable(points.completed, "完了した任務のポイントの合計", points.completed_points));
+            document.getElementById("confirmed-points").replaceChildren(line, details);
+        }
+
+        // -3 なら「−3 pt」（マイナスの記号を見やすくする）
+        function formatPoints(value) {
+            return value < 0 ? `−${-value} pt` : `${value} pt`;
+        }
+
+        function emptyPoints(titleText, bodyText) {
+            const empty = document.createElement("div");
+            empty.className = "empty-state";
+            const title = document.createElement("strong");
+            title.textContent = titleText;
+            const text = document.createElement("p");
+            text.textContent = bodyText;
+            empty.append(title, text);
+            return empty;
+        }
+
+        // 任務の一覧（任務、日時、期間とどう決まったか、ポイント）と、合計の行
+        function pointsTable(tasks, totalLabel, totalPoints) {
+            const table = document.createElement("table");
+            table.innerHTML = "<thead><tr><th>任務</th><th>日時</th><th>期間</th><th class=\"align-right\">ポイント</th></tr></thead>";
+            const body = document.createElement("tbody");
+            for (const task of tasks) {
+                const row = document.createElement("tr");
+                row.dataset.assignmentId = task.id;
+                const name = document.createElement("td");
+                name.textContent = task.task_name;
+                const range = document.createElement("td");
+                range.textContent = formatRange(task);
+                // どこから来たか: 抽選で当選したか、期間の終わりに割り当てられたか。それぞれの結果のページへのリンク
+                const source = document.createElement("td");
+                source.className = "task-source";
+                source.textContent = task.period_name;
+                const how = document.createElement("small");
+                how.textContent = task.forced ? "期間の終わりに割り当て" : "抽選で当選";
+                const link = document.createElement("a");
+                link.className = "results-link";
+                link.href = task.forced ? `#forced=${task.period_id}` : `#results=${task.raffle_id}`;
+                link.textContent = task.forced ? "強制割り当ての結果を見る" : "抽選の結果を見る";
+                source.append(how, link);
+                const value = document.createElement("td");
+                value.className = "align-right points";
+                value.textContent = `+${task.points} pt`;
+                row.append(name, range, source, value);
+                body.append(row);
+            }
+            const total = document.createElement("tr");
+            total.className = "points-total";
+            const label = document.createElement("td");
+            label.colSpan = 3;
+            label.textContent = totalLabel;
+            const value = document.createElement("td");
+            value.className = "align-right points";
+            value.textContent = `+${totalPoints} pt`;
+            total.append(label, value);
+            body.append(total);
+            table.append(body);
+            const scroll = document.createElement("div");
+            scroll.className = "table-scroll";
+            scroll.append(table);
+            return scroll;
+        }
+
         async function load() {
             // デモ用の時計を使っていれば、その時刻（nowInJapan()）が分かってから表示する
             await demoClockReady;
@@ -257,6 +401,7 @@
             document.getElementById("previous-login-dt").textContent =
                 me.previous_login_dt ? formatDateTime(parseDateTime(me.previous_login_dt)) : "初めてのログインです";
             document.getElementById("points").textContent = `${me.task_points} pt`;
+            await loadPoints();
 
             const users = await fetch("/api/users").then((r) => r.json());
             document.getElementById("member-count").textContent = users.length;
@@ -273,9 +418,14 @@
                     mine: document.getElementById("my-applications"),
                     showFinished: document.getElementById("show-finished-applications"),
                     upcoming: document.getElementById("upcoming-applications"),
+                    allowWithdrawal: settings.allow_withdrawal,
                 });
+            raffleResults = createRaffleResults(document.getElementById("raffle-results"), { meId: me.id });
+            forcedResults = createForcedResults(document.getElementById("forced-results"), { meId: me.id });
 
             document.getElementById("content").hidden = false;
+            const initial = pageFromHash();
+            if (initial) showPage(...initial);
         }
 
         // 失敗したレスポンスから、画面に出すメッセージを取り出す
@@ -297,11 +447,20 @@
         }
 
         // サイドバーのメニューと、上部のパンくずに出す名前
-        const PAGES = { home: "マイページ", calendar: "非番日時登録", apply: "任務の応募", timeline: "非番タイムライン", account: "アカウント設定" };
+        const PAGES = { home: "マイページ", calendar: "非番日時登録", apply: "任務の応募", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", account: "アカウント設定" };
         let unavailableTimeline = null;  // ログインを確認してから作る
         let taskApplications = null;
+        let raffleResults = null;
+        let forcedResults = null;
 
-        function showPage(pageName) {
+        // アドレスの #ページ名（#results=12 なら、抽選の結果のページで抽選 12 を開く）。知らないページなら null
+        function pageFromHash() {
+            const [name, argument] = location.hash.slice(1).split("=");
+            return name in PAGES ? [name, argument] : null;
+        }
+
+        // 引数は、抽選の結果のページで開く抽選の ID、強制割り当ての結果のページで開く期間の ID（省くと、選んでいたもの）
+        function showPage(pageName, argument) {
             document.querySelectorAll(".page").forEach((page) => {
                 page.classList.toggle("active", page.id === `page-${pageName}`);
             });
@@ -310,11 +469,24 @@
             });
             document.querySelector(".breadcrumb strong").textContent = PAGES[pageName];
             document.getElementById("sidebar").classList.remove("open");
+            // 開いているページを、アドレスにも入れる（再読み込みしても同じページを開くため）
+            history.replaceState(null, "", `#${pageName}`);
+            // 辞退や抽選の結果でポイントが変わるので、開くたびに読み込み直す（ログインを確かめる前は、load() に任せる）
+            if (pageName === "home" && forcedResults) loadPoints();
             // 開くたびに読み込み直して、ほかのメンバーが登録した最新の日程を見せる
             if (pageName === "timeline") unavailableTimeline?.refresh();
             // 非番の日時を変えると応募できる任務も変わるので、開くたびに読み込み直す
             if (pageName === "apply") taskApplications?.open();
+            // 開いている間に結果が出ることがあるので、開くたびに読み込み直す
+            if (pageName === "results") raffleResults?.open(argument);
+            if (pageName === "forced") forcedResults?.open(argument);
         }
+
+        // 「抽選の結果を見る」のリンク（#results=12）などで、アドレスが変わったとき
+        window.addEventListener("hashchange", () => {
+            const page = pageFromHash();
+            if (page) showPage(...page);
+        });
 
         document.querySelectorAll(".sidebar [data-page]").forEach((link) => {
             link.addEventListener("click", (event) => {
@@ -341,6 +513,13 @@
                 ? "担当の任務" : "応募中・担当の任務";
             document.getElementById("application-rules").textContent =
                 `自分の非番の日時や、${overlap}と時間が重なる任務には応募できません。応募の取り消しは、抽選の受付中だけできます。`;
+            // 辞退は、同じ期間の抽選の受付中だけ（docs/database.md の「辞退」）
+            const withdrawal = settings.allow_withdrawal
+                ? "当選した任務は、同じ期間の抽選の受付中に辞退できます（空いた枠は、その抽選で埋めます）。辞退は、その抽選の受付中なら取り消せます。"
+                : "今は、当選した任務の辞退を受け付けていません。";
+            document.getElementById("my-application-rules").textContent =
+                "応募した任務の抽選の結果と、担当が決まった任務を確認できます。「結果待ち」は、抽選の受付が終わり、結果が出るのを待っている応募です。"
+                + withdrawal;
         }
 
         async function loadUnavailable() {

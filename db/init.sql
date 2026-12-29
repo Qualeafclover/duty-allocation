@@ -41,9 +41,13 @@ CREATE TABLE app_settings (
     reject_past_unavailable BOOLEAN NOT NULL DEFAULT false,
     -- 非番の日程: 同じユーザーの登録済みの日程と期間が重なる登録・変更を断る（初期値はオフ）
     reject_overlapping_unavailable BOOLEAN NOT NULL DEFAULT false,
-    -- 任務の応募: 応募中・担当の任務と時間が重なる任務への応募を断る（初期値はオン）。
-    -- オフにしても、担当が決まっている（Selected の）任務と重なるものには応募できない
-    reject_overlapping_application BOOLEAN NOT NULL DEFAULT true
+    -- 任務の応募: 応募中・担当の任務と時間が重なる任務への応募を断る（初期値はオフ）。
+    -- オフにしても、担当が決まっている（Selected の）任務と重なるものには応募できない。
+    -- 同じ抽選で、時間が重なる任務の両方に当選することはない（抽選で、あとの任務では飛ばす）
+    reject_overlapping_application BOOLEAN NOT NULL DEFAULT false,
+    -- 任務の辞退: 当選した任務を、同じ期間の抽選の受付中に辞退できる（初期値はオン）。
+    -- オフにしても、辞退した人は、その抽選の受付中なら辞退を取り消せる
+    allow_withdrawal BOOLEAN NOT NULL DEFAULT true
 );
 INSERT INTO app_settings (id) VALUES (1);
 
@@ -79,10 +83,15 @@ CREATE TABLE rand_source (
     -- 1 つ前のラウンドの署名。default チェーンでは、署名の検証に使う
     -- （署名されたメッセージは sha256(previous_signature + ラウンドの番号の 8 バイト)）
     previous_signature TEXT CHECK (previous_signature ~ '^([0-9a-f]{2})+$'),
+    -- デモ用の乱数か。デモモード（make up DEMO=1）で drand から取得できなかったときだけ、サーバーが作った値を入れて true にする。
+    -- drand の本物の値ではないので、drand の公開鍵では検証できない。デモモードでなければ、必ず false のまま
+    is_demo BOOLEAN NOT NULL DEFAULT false,
     -- 乱数・署名・前の署名は、すべて取得済みか、すべてまだか
     CHECK ((randomness IS NULL) = (signature IS NULL) AND (signature IS NULL) = (previous_signature IS NULL)),
     -- 乱数は署名の SHA-256。違う値は保存できない（署名そのものの検証は、取得するときにバックエンドで行う）
-    CHECK (randomness = encode(sha256(decode(signature, 'hex')), 'hex'))
+    CHECK (randomness = encode(sha256(decode(signature, 'hex')), 'hex')),
+    -- デモ用の乱数は、作ったときに乱数・署名・前の署名もすべて入れる
+    CHECK (NOT is_demo OR randomness IS NOT NULL)
 );
 
 -- 任務の種類（例: トイレ掃除）
@@ -100,11 +109,17 @@ CREATE TABLE task_type (
 CREATE TABLE period (
     id SERIAL PRIMARY KEY,
     name TEXT NOT NULL,
-    -- 申し込みの期間。この間は辞退できる。end_dt のあと（最後の抽選の結果が出てから）、埋まらなかった枠を可能な限り強制的に割り当てる
+    -- 申し込みの期間。当選した任務は、この期間の抽選の受付中だけ辞退できる。
+    -- end_dt のあと（最後の抽選の結果が出てから）、埋まらなかった枠を可能な限り強制的に割り当てる
     start_dt TIMESTAMP NOT NULL,
     end_dt TIMESTAMP NOT NULL,
     -- 期間終了後に、埋まらなかった枠を強制的に割り当てるときのタイブレークに使う乱数
-    rand_source_id INTEGER REFERENCES rand_source(id)
+    rand_source_id INTEGER REFERENCES rand_source(id),
+    -- 期間の終わりの処理（強制割り当て）を終えた日時（app_now()）。まだなら NULL。
+    -- 同じ期間を 2 回処理しないために使う。強制割り当てで 1 行も作らなかったときも入れる
+    forced_dt TIMESTAMP,
+    -- 強制割り当てには、期間の乱数が要る
+    CHECK (forced_dt IS NULL OR rand_source_id IS NOT NULL)
 );
 
 -- 抽選。期間の中に何回あるかは管理者が決める（0 回でもよい）。同じ期間の抽選どうしは重ならない
@@ -115,7 +130,12 @@ CREATE TABLE raffle (
     start_dt TIMESTAMP NOT NULL,
     end_dt TIMESTAMP NOT NULL,
     -- 当選者を決める乱数。使う drand のラウンドは、抽選を作るときに自動で決める（end_dt のあとに最初に公開されるラウンド）
-    rand_source_id INTEGER REFERENCES rand_source(id)
+    rand_source_id INTEGER REFERENCES rand_source(id),
+    -- 抽選の結果を出した日時（app_now()）。まだなら NULL。同じ抽選を 2 回処理しないためと、
+    -- 同じ期間の次の抽選の応募を受け付けてよいか（前の抽選の結果が出たか）を決めるために使う。応募が 0 件でも入れる
+    drawn_dt TIMESTAMP,
+    -- 抽選には、抽選の乱数が要る
+    CHECK (drawn_dt IS NULL OR rand_source_id IS NOT NULL)
 );
 
 -- 具体的な 1 件の任務（例: 12/8 9:00〜10:00 のトイレ掃除、3 人）。期間（period）で申し込みを受け付ける。
@@ -140,10 +160,12 @@ CREATE TABLE assignment (
     -- どの抽選への応募か。期間の終わりの強制割り当てで作った行は NULL
     raffle_id INTEGER REFERENCES raffle(id),
     -- Applied: 応募した（抽選の前）、Selected: 当選した・強制的に割り当てられた、Rejected: 落選した、
-    -- Completed: 完了した、Withdrawn: 辞退した（withdrawn_dt も入れる）
-    status TEXT NOT NULL CHECK (status IN ('Applied', 'Selected', 'Rejected', 'Completed', 'Withdrawn')),
-    -- 辞退した日時。辞退していなければ NULL。抽選の end_dt より前なら、その抽選の応募者に含めない
-    -- （status だけでは、抽選の前に辞退したのか、当選したあとに辞退したのかが分からないため）
+    -- Completed: 完了した、Withdrawn: 辞退した（withdrawn_dt も入れる）、
+    -- Disqualified: 時間が重なるほかの任務の担当が決まったので、この応募を抽選から外した（抽選の前か、抽選の途中で）
+    status TEXT NOT NULL CHECK (status IN ('Applied', 'Selected', 'Rejected', 'Completed', 'Withdrawn', 'Disqualified')),
+    -- 辞退した日時（status も Withdrawn にする）。辞退していなければ NULL。
+    -- 辞退できるのは、当選した（Selected の）任務を、同じ期間の抽選の受付中だけ。空いた枠は、その抽選で埋める。
+    -- その抽選の受付中なら、辞退を取り消せる（Selected に戻して NULL にする）。抽選の前の応募の取り消しは、行を削除する
     withdrawn_dt TIMESTAMP,
     -- 同じ抽選に同じ task_set へ 2 回応募できない。強制割り当て（raffle_id が NULL）も 1 人 1 行
     UNIQUE NULLS NOT DISTINCT (user_id, task_set_id, raffle_id)

@@ -10,6 +10,7 @@ from sqlalchemy import text
 
 from app.db import engine
 from app.deps import require_admin
+from app.draw import HELD_COUNT, PREVIOUS_RAFFLES_DRAWN
 from app.routers.unavailable import format_range
 
 router = APIRouter()
@@ -201,22 +202,30 @@ def delete_task_set(conn, period_id, task_set_id):
 # --- 一覧 ---
 
 def list_periods(conn):
-    """期間を新しい順に返す。それぞれに、抽選と任務の一覧と、使う drand のラウンドを付ける"""
+    """期間を新しい順に返す。それぞれに、抽選と任務の一覧と、使う drand のラウンドを付ける。
+    画面に、一般ユーザーの「任務の応募」と同じ今の状態を出すために、次も付ける
+    - 抽選の waiting_for_previous: 結果がまだで、同じ期間の前の抽選の結果を待っている
+    - 任務の held: 担当がもう決まった人数（当選・強制割り当て・完了。辞退していない）
+    - 期間の forced_dt: 強制割り当てを終えた日時（まだなら None）。has_randomness: 期間の乱数を取得したか"""
     periods = [
         {**row._mapping, "raffles": [], "task_sets": []}
         for row in conn.execute(text(
-            "SELECT p.id, p.name, p.start_dt, p.end_dt, r.round_number, r.avail_dt "
+            "SELECT p.id, p.name, p.start_dt, p.end_dt, p.forced_dt, r.round_number, r.avail_dt, "
+            # 強制割り当てを待っている理由を画面に出すため（抽選の結果がまだか、期間の乱数がまだか）
+            "r.randomness IS NOT NULL AS has_randomness "
             "FROM period p LEFT JOIN rand_source r ON r.id = p.rand_source_id "
             "ORDER BY p.start_dt DESC, p.id DESC"))
     ]
     by_id = {period["id"]: period for period in periods}
     for row in conn.execute(text(
-            "SELECT f.id, f.period_id, f.start_dt, f.end_dt, r.round_number, r.avail_dt "
+            "SELECT f.id, f.period_id, f.start_dt, f.end_dt, f.drawn_dt, r.round_number, r.avail_dt, "
+            f"f.drawn_dt IS NULL AND NOT {PREVIOUS_RAFFLES_DRAWN} AS waiting_for_previous "
             "FROM raffle f LEFT JOIN rand_source r ON r.id = f.rand_source_id "
             "ORDER BY f.start_dt, f.id")):
         by_id[row.period_id]["raffles"].append(dict(row._mapping))
     for row in conn.execute(text(
-            "SELECT s.id, s.period_id, s.task_type_id, t.name AS task_name, s.manpower_need, s.start_dt, s.end_dt "
+            "SELECT s.id, s.period_id, s.task_type_id, t.name AS task_name, s.manpower_need, s.start_dt, s.end_dt, "
+            f"{HELD_COUNT} AS held "
             "FROM task_set s JOIN task_type t ON t.id = s.task_type_id "
             "ORDER BY s.start_dt, s.id")):
         by_id[row.period_id]["task_sets"].append(dict(row._mapping))

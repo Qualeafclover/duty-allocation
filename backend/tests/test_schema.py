@@ -28,8 +28,12 @@ def test_missing_sessions_table_fails_with_reset_message(conn):
     ("assignment", "raffle_id"),
     ("assignment", "withdrawn_dt"),
     ("period", "rand_source_id"),
+    ("period", "forced_dt"),
+    ("raffle", "drawn_dt"),
     ("rand_source", "previous_signature"),
+    ("rand_source", "is_demo"),
     ("app_settings", "reject_overlapping_application"),
+    ("app_settings", "allow_withdrawal"),
 ])
 def test_missing_column_fails_with_reset_message(conn, table, column):
     # ロールバックされるので、実際の列は消えない
@@ -71,12 +75,13 @@ def test_missing_settings_table_fails_with_reset_message(conn):
 
 def test_settings_have_exactly_one_row_with_default_rules(conn):
     conn.execute(text("UPDATE app_settings SET reject_past_unavailable = DEFAULT, reject_overlapping_unavailable = DEFAULT, "
-                      "reject_overlapping_application = DEFAULT"))
+                      "reject_overlapping_application = DEFAULT, allow_withdrawal = DEFAULT"))
     rows = conn.execute(text("SELECT * FROM app_settings")).all()
     assert len(rows) == 1
-    # 非番のルールは初期値がオフ、応募の重なりのルールは初期値がオン
+    # 断るルールの初期値はオフ。辞退は初期値で受け付ける
     assert not rows[0].reject_past_unavailable and not rows[0].reject_overlapping_unavailable
-    assert rows[0].reject_overlapping_application
+    assert not rows[0].reject_overlapping_application
+    assert rows[0].allow_withdrawal
     with pytest.raises(IntegrityError):
         conn.execute(text("INSERT INTO app_settings (id) VALUES (2)"))
 
@@ -92,6 +97,15 @@ def test_nullable_raffle_dates_fail_with_reset_message(conn, column):
 def test_status_without_check_fails_with_reset_message(conn):
     # assignment.status に何でも入れられた、以前の assignment テーブルのふりをする
     conn.execute(text("ALTER TABLE assignment DROP CONSTRAINT assignment_status_check"))
+    with pytest.raises(RuntimeError, match="make reset"):
+        check_schema(conn)
+
+
+def test_status_without_disqualified_fails_with_reset_message(conn):
+    # Disqualified を入れられない、以前の assignment テーブルのふりをする（NOT VALID で、今の行は確かめさせない）
+    conn.execute(text("ALTER TABLE assignment DROP CONSTRAINT assignment_status_check"))
+    conn.execute(text("ALTER TABLE assignment ADD CONSTRAINT assignment_status_check CHECK "
+                      "(status IN ('Applied', 'Selected', 'Rejected', 'Completed', 'Withdrawn')) NOT VALID"))
     with pytest.raises(RuntimeError, match="make reset"):
         check_schema(conn)
 
@@ -180,12 +194,13 @@ def test_forced_assignment_cannot_be_duplicated(conn, raffle_rows):
         apply(conn, raffle_rows, None)
 
 
-def insert_rand_source(conn, randomness=None, signature=None, previous_signature=None, chain_hash=DRAND_CHAIN):
-    conn.execute(
-        text("INSERT INTO rand_source (chain_hash, round_number, avail_dt, randomness, signature, previous_signature) "
-             "VALUES (:c, 1000000, '2030-01-04 00:00:30', :r, :s, :p)"),
-        {"c": chain_hash, "r": randomness, "s": signature, "p": previous_signature},
-    )
+def insert_rand_source(conn, randomness=None, signature=None, previous_signature=None, chain_hash=DRAND_CHAIN,
+                       is_demo=False):
+    return conn.execute(
+        text("INSERT INTO rand_source (chain_hash, round_number, avail_dt, randomness, signature, previous_signature, "
+             "is_demo) VALUES (:c, 1000000, '2030-01-04 00:00:30', :r, :s, :p, :d) RETURNING id"),
+        {"c": chain_hash, "r": randomness, "s": signature, "p": previous_signature, "d": is_demo},
+    ).scalar()
 
 
 @pytest.mark.parametrize("column", ["start_dt", "end_dt"])
@@ -214,3 +229,37 @@ def test_rand_source_accepts_drand_values(conn):
 def test_rand_source_rejects_bad_values(conn, values):
     with pytest.raises(IntegrityError):
         insert_rand_source(conn, **values)
+
+
+def test_rand_source_is_not_demo_unless_marked(conn):
+    source = insert_rand_source(conn)
+    assert conn.execute(text("SELECT is_demo FROM rand_source WHERE id = :id"), {"id": source}).scalar() is False
+
+
+def test_demo_rand_source_must_have_its_values(conn):
+    # デモ用の乱数は、作ったときに値もすべて入れる（値のない「デモ用」の行は作れない）
+    insert_rand_source(conn, **DRAND_ROUND, is_demo=True)
+    with pytest.raises(IntegrityError):
+        insert_rand_source(conn, is_demo=True)
+
+
+# --- 時間が来たら動く処理の「終わった」印 ---
+
+@pytest.mark.parametrize("table, column", [("raffle", "drawn_dt"), ("period", "forced_dt")])
+def test_done_marker_starts_empty_and_needs_a_rand_source(conn, raffle_rows, table, column):
+    """抽選の結果（drawn_dt）と期間の終わりの処理（forced_dt）は、まだなら NULL。乱数がないと「終わった」にできない"""
+    row = raffle_rows["raffle"] if table == "raffle" else conn.execute(
+        text("SELECT period_id FROM raffle WHERE id = :id"), {"id": raffle_rows["raffle"]}).scalar()
+    assert conn.execute(text(f"SELECT {column} FROM {table} WHERE id = :id"), {"id": row}).scalar() is None
+    with pytest.raises(IntegrityError), conn.begin_nested():
+        conn.execute(text(f"UPDATE {table} SET {column} = '2030-01-08' WHERE id = :id"), {"id": row})
+    conn.execute(text(f"UPDATE {table} SET rand_source_id = :s, {column} = '2030-01-08' WHERE id = :id"),
+                 {"s": insert_rand_source(conn), "id": row})
+
+
+def test_status_accepts_disqualified_but_not_other_values(conn, raffle_rows):
+    conn.execute(text("INSERT INTO assignment (user_id, task_set_id, raffle_id, status) VALUES (:u, :t, :r, 'Disqualified')"),
+                 {"u": raffle_rows["user"], "t": raffle_rows["task_set"], "r": raffle_rows["raffle"]})
+    with pytest.raises(IntegrityError):
+        conn.execute(text("INSERT INTO assignment (user_id, task_set_id, status) VALUES (:u, :t, 'Skipped')"),
+                     {"u": raffle_rows["user"], "t": raffle_rows["task_set"]})

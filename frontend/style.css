@@ -1920,6 +1920,7 @@ tr.selected td {
 }
 
 .application-task {
+    white-space: nowrap;  /* 「自分の応募と担当」で、辞退のボタンがあっても、任務の名前を折り返さない */
     font-weight: 700;
 }
 
@@ -1939,6 +1940,14 @@ tr.applied td {
 .application-action button:disabled {
     opacity: 0.45;
     cursor: not-allowed;
+}
+
+.withdrawal-note {
+    display: block;
+    margin-top: 6px;
+    white-space: pre-line;  /* 「日時 まで」と「辞退できます」を 2 行にする（\n で改行） */
+    color: var(--muted);
+    font-size: 11px;
 }
 
 .application-conflict {
@@ -2128,4 +2137,290 @@ tr.finished td {
     .clock-set .primary-btn {
         grid-column: 1 / -1;
     }
+}
+
+/* --- 抽選の結果（results.js。マイページと管理者画面の「抽選の結果」） --- */
+
+/* 応募の一覧・管理者の抽選の表から、「抽選の結果」のページへのリンク */
+.results-link {
+    display: block;
+    margin-top: 4px;
+    color: var(--blue);
+    font-size: 12px;
+}
+
+.results-picker {
+    max-width: 520px;
+    margin: 0 0 18px;
+}
+
+.raffle-results .content-card {
+    margin-bottom: 18px;
+}
+
+.results-card-body {
+    padding: 16px 22px 18px;
+}
+
+/* 乱数（16 進数 64 文字）は、折り返して全部見せる */
+.results-randomness-value {
+    display: block;
+    padding: 10px 12px;
+    border-radius: 8px;
+    background: #f4f6fa;
+    font-size: 13px;
+    word-break: break-all;
+}
+
+.results-demo {
+    margin: 10px 0 0;
+    color: var(--red);
+    font-size: 13px;
+}
+
+.results-how summary {
+    padding: 16px 22px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.results-how ol {
+    margin: 0;
+    padding: 0 22px 18px 44px;
+    color: #3d4860;
+    font-size: 13px;
+    line-height: 1.8;
+}
+
+.results-counts {
+    margin-top: 4px;
+    color: #3d4860;
+}
+
+.results-none {
+    margin: 0;
+    padding: 16px 22px 18px;
+    color: var(--muted);
+    font-size: 13px;
+}
+
+.results-table tr.won td {
+    background: var(--green-soft);
+}
+
+/* 当選の最後の人と、落選の最初の人の間の線 */
+.results-table tr.cutoff td {
+    border-top: 2px dashed var(--red);
+}
+
+.results-table tr.mine .results-name {
+    font-weight: 800;
+}
+
+.results-name small {
+    margin-left: 6px;
+    padding: 2px 7px;
+    border-radius: 10px;
+    background: var(--blue-soft);
+    color: var(--blue);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.results-ticket summary {
+    font-family: ui-monospace, monospace;
+    cursor: pointer;
+}
+
+.results-source {
+    max-width: 360px;
+    margin-top: 6px;
+}
+
+.results-source small {
+    display: block;
+    color: var(--muted);
+}
+
+.results-source code {
+    font-size: 11px;
+    word-break: break-all;
+}
+
+.results-u {
+    white-space: nowrap;
+}
+
+/* u（0〜1）の棒。長いほど当たりやすい */
+.results-u-track {
+    display: inline-block;
+    width: 90px;
+    height: 8px;
+    margin-right: 8px;
+    overflow: hidden;
+    border-radius: 4px;
+    background: #eef1f6;
+    vertical-align: middle;
+}
+
+.results-u-bar {
+    display: block;
+    height: 100%;
+    background: var(--blue);
+}
+
+/* 時間が重なるほかの任務の担当が決まったので、抽選から外れた人 */
+.results-disqualified {
+    margin: 0;
+    padding: 12px 22px 16px;
+    border-top: 1px solid var(--line);
+    list-style: none;
+    font-size: 13px;
+}
+
+.results-disqualified li {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 4px 0;
+}
+
+.results-disqualified li span:last-child {
+    color: var(--muted);
+}
+
+.results-disqualified li.mine strong {
+    color: var(--blue);
+}
+
+/* 「任務の応募」の人数の列。担当がもう決まった人がいるときは、残りの人数と説明を出す */
+.application-people small {
+    display: block;
+    max-width: 220px;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.application-people.full span {
+    color: var(--red);
+    font-weight: 700;
+}
+
+/* --- 強制割り当ての結果（results.js の createForcedResults） --- */
+
+.forced-unfilled-note {
+    margin-top: 6px;
+    color: var(--red);
+    font-weight: 700;
+}
+
+.forced-unfilled-cell.unfilled {
+    color: var(--red);
+    font-weight: 800;
+}
+
+.forced-person {
+    display: inline-block;
+    margin: 2px 6px 2px 0;
+    padding: 2px 8px;
+    border-radius: 10px;
+    background: var(--green-soft);
+    color: var(--green);
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.forced-person.mine {
+    background: var(--blue-soft);
+    color: var(--blue);
+}
+
+/* 「割り当ての前」の内訳（確定 + 未完了）と、割り当てたあとのポイント */
+.forced-before small {
+    display: block;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.forced-after {
+    font-weight: 700;
+}
+
+.forced-spread {
+    font-variant-numeric: tabular-nums;
+}
+
+/* 管理者画面の「期間の管理」→「詳細」の、強制割り当ての状態 */
+.period-detail .period-forced {
+    margin: 0;
+    padding: 14px 22px 18px;
+    border-top: 1px solid var(--line);
+    color: #3d4860;
+    font-size: 13px;
+}
+
+/* 強制割り当ての状態のあとの「任務」の見出しにも、区切りの線を引く */
+.period-detail .period-forced + .table-toolbar {
+    border-top: 1px solid var(--line);
+}
+
+.period-forced .results-link {
+    display: inline;
+    margin-left: 8px;
+}
+
+.period-forced .unfilled {
+    color: var(--red);
+    font-weight: 700;
+}
+
+/* --- マイページの「ポイントの内訳」 --- */
+
+.points-breakdown {
+    margin-bottom: 22px;
+}
+
+.points-breakdown .empty-state {
+    padding: 18px 15px;
+}
+
+.points-section-title {
+    margin: 0;
+    padding: 16px 22px 8px;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.points-line {
+    margin: 0;
+    padding: 0 22px 10px;
+    color: #3d4860;
+    font-size: 13px;
+}
+
+.completed-tasks summary {
+    padding: 4px 22px 10px;
+    color: var(--blue);
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.task-source small {
+    display: block;
+    margin-top: 2px;
+    color: var(--muted);
+    font-size: 11px;
+}
+
+.points-total td {
+    font-weight: 700;
+}
+
+.points-note {
+    padding: 12px 22px 16px;
+    color: var(--muted);
+    font-size: 11px;
+    line-height: 1.6;
 }

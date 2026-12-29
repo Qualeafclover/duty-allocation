@@ -8,6 +8,8 @@ dependencies = [
     "sqlalchemy",
     "psycopg[binary]",
     "argon2-cffi>=25.1.0",
+    "py-ecc>=8.0.0",
+    "ortools>=9.15",
 ]
 
 [dependency-groups]

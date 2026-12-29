@@ -31,10 +31,11 @@ function toast(message, isError = false) {
     toast.timer = setTimeout(() => node.classList.add("hidden"), 3000);
 }
 
-const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
+const PAGES = { dashboard: "ダッシュボード", users: "ユーザー管理", tasks: "任務種類の管理", periods: "期間の管理", results: "抽選の結果", forced: "強制割り当ての結果", timeline: "非番タイムライン", settings: "詳細設定", admins: "管理者の管理", account: "アカウント設定" };
 const isMaster = () => me?.role === "master";
 
-function showPage(page) {
+// 引数は、抽選の結果のページで開く抽選の ID、強制割り当ての結果のページで開く期間の ID（省くと、選んでいたもの）
+function showPage(page, argument) {
     document.querySelectorAll(".page").forEach((node) => node.classList.toggle("active", node.id === `page-${page}`));
     document.querySelectorAll(".nav-item").forEach((node) => node.classList.toggle("active", node.dataset.page === page));
     $("breadcrumbCurrent").textContent = PAGES[page];
@@ -42,9 +43,28 @@ function showPage(page) {
     $("sidebar").classList.remove("open");
     // 開くたびに読み込み直して、最新の日程を見せる
     if (page === "timeline") unavailableTimeline.refresh();
+    // 開いている間に結果が出ることがあるので、開くたびに読み込み直す
+    if (page === "results") raffleResults.open(argument);
+    if (page === "forced") forcedResults.open(argument);
+    // 抽選の状態や、担当が決まった人数は変わるので、開くたびに読み込み直す
+    if (page === "periods") refreshPeriods();
 }
 
+// アドレスの #ページ名（#results=12 なら、抽選の結果のページで抽選 12 を開く）。開けないページなら null
+function pageFromHash() {
+    const [name, argument] = location.hash.slice(1).split("=");
+    return name in PAGES && (name !== "admins" || isMaster()) ? [name, argument] : null;
+}
+
+// 抽選の一覧の「結果を見る」のリンク（#results=12）などで、アドレスが変わったとき
+window.addEventListener("hashchange", () => {
+    const page = pageFromHash();
+    if (page) showPage(...page);
+});
+
 const unavailableTimeline = createUnavailableTimeline($("unavailableTimeline"));
+const raffleResults = createRaffleResults($("raffleResults"));
+const forcedResults = createForcedResults($("forcedResults"));
 
 // 「有効」「無効」の表示
 function statusCell(isActive) {
@@ -161,6 +181,65 @@ function renderPeriods() {
 }
 
 // 選んだ期間の抽選と任務
+// 抽選の結果の列。結果が出ていれば「抽選の結果」のページへのリンク、まだなら今の状態
+// （一般ユーザーの「任務の応募」と同じく、前の抽選の結果を待っているあいだは、受付の期間の中でも応募できない）
+function raffleResultCell(raffle) {
+    const td = document.createElement("td");
+    if (raffle.drawn_dt) {
+        const link = document.createElement("a");
+        link.className = "results-link";
+        link.href = `#results=${raffle.id}`;
+        link.textContent = "結果を見る";
+        td.append(link);
+        return td;
+    }
+    const now = nowInJapan();
+    if (now < parseDateTime(raffle.start_dt)) td.textContent = "受付前";
+    else if (now >= parseDateTime(raffle.end_dt)) td.textContent = "結果待ち";
+    else td.textContent = raffle.waiting_for_previous ? "前の抽選の結果待ち（まだ応募できません）" : "受付中";
+    return td;
+}
+
+// 強制割り当ての状態。終わっていれば「強制割り当ての結果」のページへのリンクと、埋まらなかった枠の数
+function renderForcedState(period) {
+    const node = $("periodForced");
+    node.replaceChildren();
+    if (period.forced_dt) {
+        const unfilled = period.task_sets.reduce((sum, taskSet) => sum + Math.max(taskSet.manpower_need - taskSet.held, 0), 0);
+        node.append(`${formatDateTime(parseDateTime(period.forced_dt))} に割り当てました。`);
+        const note = document.createElement("span");
+        note.textContent = unfilled ? `埋まらなかった枠が ${unfilled} あります。` : "すべての枠が埋まりました。";
+        if (unfilled) note.className = "unfilled";
+        const link = document.createElement("a");
+        link.className = "results-link forced-link";
+        link.href = `#forced=${period.id}`;
+        link.textContent = "結果を見る";
+        node.append(note, link);
+    } else if (nowInJapan() < parseDateTime(period.end_dt)) {
+        node.textContent = `期間の終わり（${formatDateTime(parseDateTime(period.end_dt))}）のあとに割り当てます。`;
+    } else if (period.raffles.some((raffle) => !raffle.drawn_dt)) {
+        node.textContent = "抽選の結果がすべて出るのを待っています。";
+    } else if (!period.has_randomness) {
+        node.textContent = `期間の乱数（drand のラウンド ${period.round_number ?? "—"}）を待っています。`;
+    } else {
+        node.textContent = "まもなく割り当てます。";
+    }
+}
+
+// 強制割り当てを終えた期間の、任務の人数の列（担当が決まった人数と、埋まらなかった枠）
+function forcedPeopleCell(taskSet) {
+    const td = document.createElement("td");
+    td.className = "application-people";
+    const remaining = taskSet.manpower_need - taskSet.held;
+    const main = document.createElement("span");
+    main.textContent = remaining > 0 ? `埋まらなかった ${remaining} 人` : `${taskSet.manpower_need} 人（全員決定）`;
+    if (remaining > 0) td.classList.add("full");
+    const note = document.createElement("small");
+    note.textContent = `必要な人数 ${taskSet.manpower_need} 人のうち ${taskSet.held} 人決定`;
+    td.append(main, note);
+    return td;
+}
+
 function renderPeriodDetail() {
     const period = periods.find((item) => item.id === selectedPeriodId);
     $("periodDetail").hidden = !period;
@@ -178,10 +257,11 @@ function renderPeriodDetail() {
         // 画面と API から作った抽選には、必ず drand のラウンドがある。データベースに直接入れた抽選（テストなど）には
         // ないことがあるので、そのときは「—」にする（ここで止まると、任務の一覧やスケジュールが表示されなくなる）
         const avail = raffle.avail_dt ? formatDateTime(parseDateTime(raffle.avail_dt)) : "—";
-        row.append(cell(formatRange(raffle)), cell(raffle.round_number ?? "—"), cell(avail));
+        row.append(cell(formatRange(raffle)), cell(raffle.round_number ?? "—"), cell(avail), raffleResultCell(raffle));
         return row;
     }));
     $("raffleEmpty").classList.toggle("hidden", period.raffles.length > 0);
+    renderForcedState(period);
     $("taskSetTableBody").replaceChildren(...period.task_sets.map((taskSet) => {
         const row = document.createElement("tr");
         const actions = cell("");
@@ -197,7 +277,9 @@ function renderPeriodDetail() {
             actions.classList.add("muted");
             actions.textContent = "—";
         }
-        row.append(cell(taskSet.task_name), cell(formatRange(taskSet)), cell(`${taskSet.manpower_need} 人`), actions);
+        // 人数は、一般ユーザーの画面と同じ表示（applications.js の taskPeopleCell）。強制割り当てのあとは、埋まらなかった枠
+        const people = period.forced_dt ? forcedPeopleCell(taskSet) : taskPeopleCell(taskSet, savedSettings.allow_withdrawal !== false);
+        row.append(cell(taskSet.task_name), cell(formatRange(taskSet)), people, actions);
         return row;
     }));
     $("taskSetEmpty").classList.toggle("hidden", period.task_sets.length > 0);
@@ -253,6 +335,15 @@ function markUnsavedSettings() {
         if (unsaved) changed = true;
     }
     $("settingsActions").hidden = !changed;
+}
+
+async function refreshPeriods() {
+    try {
+        periods = await api("/api/periods");
+        renderPeriods();
+    } catch {
+        // 読み込めなければ、前の一覧のまま（ほかの操作のエラー表示に任せる）
+    }
 }
 
 async function refresh() {
@@ -618,8 +709,8 @@ async function initialize() {
         const [settings] = await Promise.all([api("/api/settings"), refresh()]);
         renderSettings(settings);
         document.querySelector("#page-dashboard").classList.add("active");
-        const initial = location.hash.slice(1);
-        if (initial in PAGES && (initial !== "admins" || isMaster())) showPage(initial);
+        const initial = pageFromHash();
+        if (initial) showPage(...initial);
     } catch (error) { toast(error.message, true); }
 }
 initialize();
